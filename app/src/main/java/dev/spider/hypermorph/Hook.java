@@ -386,6 +386,11 @@ public final class Hook implements IXposedHookLoadPackage {
         app.registerReceiver(new BroadcastReceiver(){
             public void onReceive(Context c,Intent i){refresh(app);}
         },new IntentFilter(Prefs.ACTION),"dev.spider.hypermorph.CONFIGURE",worker,Context.RECEIVER_EXPORTED);
+        app.registerReceiver(new BroadcastReceiver(){
+            public void onReceive(Context c,Intent i){
+                android.os.Process.killProcess(android.os.Process.myPid());
+            }
+        },new IntentFilter("dev.spider.hypermorph.RELOAD_SYSUI"),"dev.spider.hypermorph.CONFIGURE",worker,Context.RECEIVER_EXPORTED);
         // Keyguard stays expanded across sleep, so setIsExpanded(false) may never run.
         app.registerReceiver(new BroadcastReceiver(){
             @Override public void onReceive(Context context,Intent intent){

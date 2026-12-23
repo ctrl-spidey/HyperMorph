@@ -1156,6 +1156,6 @@ public final class RecentDeck {
             }
         });
 
-        Log.i(TAG, "Installed OriginOS 7 Workbench hooks (0.31.2)");
+        Log.i(TAG, "Installed OriginOS 7 Workbench hooks (0.31.4)");
     }
 }

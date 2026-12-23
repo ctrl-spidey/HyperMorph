@@ -334,6 +334,18 @@ public class Main extends Activity {
         }
     }
 
+    private void restartSysUi() {
+        Miuix.confirm(this, "Restart System UI",
+            "Reloads System UI, status bar and Control Centre to apply hook changes. Your screen may blink for a second.",
+            "Restart", () -> {
+                sendBroadcast(new Intent("dev.spider.hypermorph.RELOAD_SYSUI").setPackage("com.android.systemui"));
+                Toast.makeText(this, "Restarting System UI", Toast.LENGTH_SHORT).show();
+                if (detailContent != null) {
+                    detailContent.postDelayed(this::recheckScopes, 2600);
+                }
+            });
+    }
+
     private void sendGaming() {
         sendBroadcast(new Intent("dev.spider.hypermorph.GAMING").setPackage("com.miui.home")
             .putExtra("gaming", enabled("gaming"))
@@ -603,7 +615,7 @@ public class Main extends Activity {
 
         switch (cat) {
             case CAT_COMPAT -> CompatPanel.populate(this, detailContent, pal, compat, prefs,
-                this::recheckScopes, this::restartHome,
+                this::recheckScopes, this::restartHome, this::restartSysUi,
                 () -> requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, TEST_PERMISSION),
                 () -> requestPermissions(new String[]{android.Manifest.permission.READ_CALENDAR}, CAL_PERMISSION));
             case CAT_CONTROL -> buildControlCentre(detailContent);
@@ -652,9 +664,11 @@ public class Main extends Activity {
                 CentreEditor.open(v, CentreProfile.read(prefs.getString(CentreProfile.KEY, CentreProfile.DEFAULT)), slots, (p, saved) -> {
                     if (p == null) return;
                     SharedPreferences.Editor editor = prefs.edit().putString(CentreProfile.KEY, p.toString());
+                    if (!p.enabled()) editor.putBoolean("wave", false);
                     for (int i = 0; i < saved.length; i++) if (saved[i] != null) editor.putString(CentreProfile.slot(i), saved[i]);
                     editor.apply();
                     refreshSystemUi();
+                    if (selectedCat == CAT_CONTROL) renderCategory(CAT_CONTROL, false);
                 });
             })));
         presets.addRow(anchor("colorPreset", Miuix.actionRow(this, pal,

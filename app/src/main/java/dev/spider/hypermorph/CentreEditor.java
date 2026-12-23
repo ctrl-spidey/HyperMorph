@@ -123,7 +123,7 @@ final class CentreEditor {
         content.setPadding(0,dp(10),0,dp(14));scroll.addView(content);
         options(content,ON,"Original","Studio");
         if(!draft.enabled()){
-            group(content,"Original HyperOS controls. Your Studio settings are kept.");
+            group(content,"Original HyperOS controls and animation. Your Studio settings are kept.");
             return;
         }
         content.addView(new Space(context),1,dp(10));

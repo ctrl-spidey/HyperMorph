@@ -486,27 +486,62 @@ public final class CcGlass {
             }
             Skin sk = SKINS.get(icon);
             boolean on = prog >= 0.5f || (sk != null && sk.blendActive >= 0.5f);
-            boolean studio=tv instanceof View && ((View)tv).getTag(STUDIO_PLATE)!=null;
+            boolean studio = tv instanceof View && ((View) tv).getTag(STUDIO_PLATE) != null;
+            boolean own = tv instanceof View && VolumeFx.ownWindow(((View) tv).getRootView());
+            boolean glassBg = Tune.ccOn && !(lightCC && !own) && !shaderBroken && !captureBroken;
+            boolean strip = studio || glassBg;
             boolean solidBg = false;
+            boolean changed = false;
             Drawable d = ((android.widget.ImageView) icon).getDrawable();
             if (d instanceof android.graphics.drawable.LayerDrawable
                     && ((android.graphics.drawable.LayerDrawable) d).getNumberOfLayers() >= 2) {
                 Drawable bg = ((android.graphics.drawable.LayerDrawable) d).getDrawable(0);
-                boolean keep = !studio && on && lit(bg);
-                solidBg = keep;
-                if (bg.getColorFilter() != (keep ? null : CLEAR)) {
-                    bg.mutate();
-                    bg.setColorFilter(keep ? null : CLEAR);
-                    icon.invalidate();
+                if (!strip) {
+                    if (bg.getColorFilter() == CLEAR) {
+                        bg.setColorFilter(null);
+                        changed = true;
+                    }
+                } else {
+                    boolean keep = !studio && on && lit(bg);
+                    solidBg = keep;
+                    if (bg.getColorFilter() != (keep ? null : CLEAR)) {
+                        if (!keep) bg.mutate();
+                        bg.setColorFilter(keep ? null : CLEAR);
+                        changed = true;
+                    }
                 }
             }
             for (String f : new String[]{"disabledBg", "enabledBg"}) {
                 Object o = XposedHelpers.getObjectField(tv, f);
                 if (!(o instanceof Drawable)) continue;
                 Drawable bg = (Drawable) o;
-                boolean keep = !studio && lit(bg) && (on || f.equals("enabledBg"));
-                if (f.equals("disabledBg")) keep = false;
-                if (bg.getColorFilter() != (keep ? null : CLEAR)) bg.setColorFilter(keep ? null : CLEAR);
+                if (!strip) {
+                    if (bg.getColorFilter() == CLEAR) {
+                        bg.setColorFilter(null);
+                        changed = true;
+                    }
+                } else {
+                    boolean keep = !studio && lit(bg) && (on || f.equals("enabledBg"));
+                    if (f.equals("disabledBg")) keep = false;
+                    if (bg.getColorFilter() != (keep ? null : CLEAR)) {
+                        if (!keep) bg.mutate();
+                        bg.setColorFilter(keep ? null : CLEAR);
+                        changed = true;
+                    }
+                }
+            }
+            if (changed) {
+                icon.invalidate();
+                if (tv instanceof View) ((View) tv).invalidate();
+            }
+            if (!strip) {
+                // Default/Original Control Centre (no Studio plate and no full-glass replacement):
+                // leave native tile circles untouched and unpinned.
+                if (sk != null) {
+                    sk.pinned = false;
+                    sk.solidContent = false;
+                }
+                return;
             }
             Skin s = SKINS.get(icon);
             if (s == null) {
@@ -1389,6 +1424,10 @@ public final class CcGlass {
                             s.miCleared = s.miCleared && Tune.ccOn;
                             s.backdropChanged();
                             s.syncMiBlur();
+                            View parent = s.host.getParent() instanceof View ? (View) s.host.getParent() : null;
+                            if (parent != null && parent.getClass().getName().endsWith("QSTileItemIconView")) {
+                                clearIconBackground(parent);
+                            }
                         }
                         View root = ccRoot != null ? ccRoot.get() : null;
                         if (root != null) root.invalidate();

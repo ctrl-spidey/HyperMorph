@@ -227,7 +227,7 @@ public final class CompatPanel {
 
     public static void populate(Context ctx, LinearLayout parent, Miuix.Palette p, State st,
                                 SharedPreferences prefs,
-                                Runnable onRecheck, Runnable onRestartHome,
+                                Runnable onRecheck, Runnable onRestartHome, Runnable onRestartSysUi,
                                 Runnable onRequestNotif, Runnable onRequestCal) {
         Boolean hasJava = launcherHasJava(ctx, st.homePkg);
         boolean flutterLauncher = Boolean.FALSE.equals(hasJava);
@@ -345,9 +345,14 @@ public final class CompatPanel {
         parent.addView(scopes);
 
         LinearLayout restartWrap = new LinearLayout(ctx);
+        restartWrap.setOrientation(LinearLayout.HORIZONTAL);
         restartWrap.setPadding(0, Miuix.dp(ctx, 10), 0, 0);
-        restartWrap.addView(Miuix.button(ctx, p, "Restart System Launcher", p.surface, p.accent, v -> onRestartHome.run()),
-            new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lLp.rightMargin = Miuix.dp(ctx, 5);
+        restartWrap.addView(Miuix.button(ctx, p, "Restart Launcher", p.surface, p.accent, v -> onRestartHome.run()), lLp);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        sLp.leftMargin = Miuix.dp(ctx, 5);
+        restartWrap.addView(Miuix.button(ctx, p, "Restart System UI", p.surface, p.accent, v -> onRestartSysUi.run()), sLp);
         parent.addView(restartWrap);
 
         // Supported tablets & HyperOS 2 / 3 / 4 notes

@@ -357,6 +357,17 @@ public final class PanelChain {
      * son lo primero que sale. Los iconos de estado no se tocan: HyperOS los lleva desde la barra.
      */
     static void syncTools(){
+        if(!Tune.coloros){
+            dim(0f);
+            soften(1f);
+            reflect(false,0f);
+            reflect(true,0f);
+            CC.apply(true);
+            CC.header(true);
+            CC.tools(true);
+            if(SHADE.touched)SHADE.apply(true);
+            return;
+        }
         CC.tools(!CC.touched);
     }
 
@@ -867,10 +878,11 @@ public final class PanelChain {
         now = Math.max(0f, Math.min(1f, now));
         if (!shade && sliderHold(now)) return;              // brillo o volumen: no es un cierre (#71)
         if (p <= closed() && now > closed()) {
-            if (Tune.coloros) Tune.opened(shade);
+            if (!Tune.coloros) return;
+            Tune.opened(shade);
             // Empieza una apertura: la cadena sale de cero y se buscan de nuevo las listas.
-            dim(Tune.coloros ? Tune.colorosDim : 0f);
-            soften(Tune.coloros ? Tune.colorosBack : 1f);
+            dim(Tune.colorosDim);
+            soften(Tune.colorosBack);
             Arrays.fill(R, 0f);
             Arrays.fill(V, 0f);
             for (int i = 0; i < ROWS; i++) S[i] = startScale(i);

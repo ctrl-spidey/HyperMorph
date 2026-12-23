@@ -1,0 +1,1 @@
+<resources><string-array name="scope"><item>com.android.systemui</item><item>com.miui.home</item><item>com.miui.aod</item></string-array></resources>

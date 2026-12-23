@@ -1,0 +1,30 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+ <uses-permission android:name="android.permission.WAKE_LOCK"/>
+ <uses-permission android:name="android.permission.READ_CALENDAR"/>
+ <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+ <uses-permission android:name="android.permission.SET_WALLPAPER"/>
+ <uses-permission android:name="android.permission.INTERNET"/>
+ <permission android:name="dev.spider.hypermorph.CONFIGURE" android:protectionLevel="signature"/>
+ <uses-permission android:name="dev.spider.hypermorph.CONFIGURE"/>
+ <queries>
+  <package android:name="com.android.systemui"/>
+  <package android:name="miui.systemui.plugin"/>
+  <package android:name="com.miui.home"/>
+  <package android:name="com.mi.android.globallauncher"/>
+  <package android:name="com.miui.aod"/>
+  <package android:name="com.android.thememanager"/>
+  <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
+ </queries>
+ <application android:label="HyperMorph" android:icon="@drawable/icon" android:allowBackup="false" android:theme="@style/HyperMorphTheme">
+  <meta-data android:name="xposedmodule" android:value="true"/>
+  <meta-data android:name="xposeddescription" android:value="Lock screen stacks and notification shade effects for HyperOS 3 tablets"/>
+  <meta-data android:name="xposedminversion" android:value="82"/>
+  <meta-data android:name="xposedscope" android:resource="@array/scope"/>
+  <activity android:name=".ShortcutActivity" android:exported="true" android:permission="android.permission.STATUS_BAR_SERVICE" android:showWhenLocked="true" android:excludeFromRecents="true" android:taskAffinity="dev.spider.hypermorph.shortcut" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
+  <activity android:name=".EditClock" android:exported="true" android:permission="android.permission.STATUS_BAR_SERVICE" android:showWhenLocked="true" android:excludeFromRecents="true" android:taskAffinity="dev.spider.hypermorph.editor" android:theme="@android:style/Theme.Material.NoActionBar"/>
+  <activity android:name=".Main" android:exported="true">
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+  </activity>
+  <provider android:name=".Prefs" android:exported="true" android:authorities="dev.spider.hypermorph.config" android:directBootAware="true"/>
+ </application>
+</manifest>

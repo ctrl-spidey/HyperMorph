@@ -1,0 +1,43 @@
+plugins { id 'com.android.application' version '8.7.2' }
+
+def ksPropsFile = new File(System.getProperty('user.home'), '.android/hypermorph-release.properties')
+def ksProps = new Properties()
+if (ksPropsFile.exists()) {
+    ksPropsFile.withInputStream { ksProps.load(it) }
+}
+
+android {
+    namespace 'dev.spider.hypermorph'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'dev.spider.hypermorph'
+        minSdk 33
+        targetSdk 35
+        versionCode 75
+        versionName '0.31.2-alpha'
+    }
+    signingConfigs {
+        if (ksPropsFile.exists()) {
+            release {
+                storeFile file(ksProps['storeFile'])
+                storePassword ksProps['storePassword']
+                keyAlias ksProps['keyAlias']
+                keyPassword ksProps['keyPassword']
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (ksPropsFile.exists()) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies { compileOnly 'de.robv.android.xposed:api:82' }

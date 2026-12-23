@@ -1,0 +1,26 @@
+# Build artifacts & caches
+.gradle/
+build/
+app/build/
+*.apk
+*.idsig
+*.aab
+*.dex
+*-source.zip
+local.properties
+
+# Signing keys & secrets (never commit!)
+*.jks
+*.keystore
+*.p12
+*-release.properties
+keystore.properties
+
+# Scratch captures & logs in repo root (curated shots live in docs/screenshots/)
+/*.png
+/*.jpg
+/*.jpeg
+/*.mp4
+tmp-*
+*.log
+.DS_Store

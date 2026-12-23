@@ -56,17 +56,17 @@ Built-in **GitHub Releases auto-updater** automatically checks for newer version
 
 ## Screenshots
 
+| Lock Screen (Depth Effect) | Quick Clock Editor |
+| :---: | :---: |
+| ![Lock Screen Depth](docs/screenshots/lock-screen.png) | ![Quick Clock Editor](docs/screenshots/lock-customizer.png) |
+
 | Lock Screen Studio (Dark) | Lock Screen Studio (Light) |
 | :---: | :---: |
 | ![Lock Screen Studio](docs/screenshots/lock-studio.png) | ![Light Theme](docs/screenshots/lock-light.png) |
 
-| In-Editor Customizer Sheet | 48-Wallpaper Gallery |
+| Wallpaper Effects & 48-Wallpaper Gallery | Notification Stack & Media Player |
 | :---: | :---: |
-| ![Customizer Sheet](docs/screenshots/lock-customizer.png) | ![Wallpaper Gallery](docs/screenshots/lock-wallpapers.png) |
-
-| Flip Clock & Chrome Finish | Ribbon & Prose Styles |
-| :---: | :---: |
-| ![Flip Chrome](docs/screenshots/lock-flip-chrome.png) | ![Ribbon Prose](docs/screenshots/lock-ribbon-prose.png) |
+| ![Wallpaper Gallery](docs/screenshots/lock-wallpapers.png) | ![Notification Stack and Media](docs/screenshots/lock-notifications-media.png) |
 
 | OriginOS 7 Workbench (Landscape) | OriginOS 7 Workbench (Portrait) |
 | :---: | :---: |

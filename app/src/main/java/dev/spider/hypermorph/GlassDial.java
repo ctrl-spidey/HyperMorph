@@ -7,7 +7,7 @@ import java.util.*;
 import java.text.SimpleDateFormat;
 
 final class GlassDial {
-    static final String[] CHOICES={"Empty","Battery","Calendar","Next alarm","Weather","Bluetooth battery","Upcoming event"};
+    static final String[] CHOICES = LockWidgets.NAMES;
     static final String[] LAYOUTS={"Below clock","Left of clock","Right of clock"};
     final DialLayout.Widgets widgets=new DialLayout.Widgets();
     final RectF widgetBounds=new RectF();
@@ -529,10 +529,18 @@ final class GlassDial {
             c.drawRoundRect(chip,30*dp,30*dp,ink);ink.setStyle(Paint.Style.FILL);
             ink.setColor(Color.WHITE);
             if(slot==1){
+                float pct=LockWidgets.parsePercent(data[1]);
                 ink.setStyle(Paint.Style.STROKE);ink.setStrokeWidth(3*dp);ink.setStrokeCap(Paint.Cap.ROUND);
                 ink.setColor(0x50ffffff);c.drawCircle(x,mid,22*dp,ink);
-                ink.setColor(0xffacffdb);c.drawArc(x-22*dp,mid-22*dp,x+22*dp,mid+22*dp,-90,Float.parseFloat(data[1])*3.6f,false,ink);
+                ink.setColor(0xffacffdb);c.drawArc(x-22*dp,mid-22*dp,x+22*dp,mid+22*dp,-90,pct*3.6f,false,ink);
                 ink.setStyle(Paint.Style.FILL);ink.setColor(Color.WHITE);type(c,data[1]+"%",x,mid,14*dp,36*dp);
+            }else if(LockWidgets.isBarSlot(slot)){
+                float pct=LockWidgets.parsePercent(data[slot]);
+                ink.setStyle(Paint.Style.STROKE);ink.setStrokeWidth(3*dp);ink.setStrokeCap(Paint.Cap.ROUND);
+                ink.setColor(0x50ffffff);c.drawCircle(x,mid,22*dp,ink);
+                ink.setColor(slot==15?0xff9fc7ff:0xffacffdb);
+                c.drawArc(x-22*dp,mid-22*dp,x+22*dp,mid+22*dp,-90,pct*3.6f,false,ink);
+                ink.setStyle(Paint.Style.FILL);ink.setColor(Color.WHITE);type(c,data[slot],x,mid,12*dp,38*dp);
             }else{
                 ink.setColor(0xeaffffff);type(c,CHOICES[slot].toUpperCase(Locale.getDefault()),x,mid-10*dp,10*dp,step*.76f);
                 ink.setColor(Color.WHITE);type(c,data[slot],x,mid+9*dp,17*dp,step*.78f);
@@ -588,13 +596,15 @@ final class GlassDial {
             ink.setStyle(Paint.Style.STROKE);ink.setStrokeWidth(.95f*u);
             c.drawRoundRect(chip,rad,rad,ink);ink.setShader(null);ink.setStyle(Paint.Style.FILL);
             ink.setColor(Color.WHITE);
-            if(slot==1){
-                type(c,data[1]+"%",x,y-6*u,(wide?22:19)*u,width*.8f);
+            if(LockWidgets.isBarSlot(slot)){
+                float pct=LockWidgets.parsePercent(data[slot]);
+                String mainTxt=slot==1?data[1]+"%":CHOICES[slot]+"  "+data[slot];
+                type(c,mainTxt,x,y-6*u,(wide?(slot==1?22:13):(slot==1?19:11.5f))*u,width*.86f);
                 float track=width*.76f;
                 ink.setColor(0x46ffffff);
                 c.drawRoundRect(x-track/2,y+9*u,x+track/2,y+14*u,3*u,3*u,ink);
                 ink.setColor(Color.WHITE);
-                c.drawRoundRect(x-track/2,y+9*u,x-track/2+track*Float.parseFloat(data[1])/100,y+14*u,3*u,3*u,ink);
+                c.drawRoundRect(x-track/2,y+9*u,x-track/2+track*pct/100f,y+14*u,3*u,3*u,ink);
             }else{
                 ink.setColor(0xcdffffff);
                 type(c,CHOICES[slot],x,y-10*u,11*u,width*.86f);

@@ -716,7 +716,7 @@ final class ClockSheet {
                         style.putInt("font", Faces.FONTS[k]);
                         style.putInt("tint", 1);
                         style.putInt("immersiveSize", 100);
-                        mini.draw(c, context, getWidth(), getHeight(), style, null, 0, getHeight(), new String[]{"", "80", "", "", "—", "", ""}, false);
+                        mini.draw(c, context, getWidth(), getHeight(), style, null, 0, getHeight(), LockWidgets.MINI, false);
                     }
                 };
                 inner.setBackground(Miuix.round(context, pal.dark ? 0xFF282A30 : 0xFF232732, 12));

@@ -73,7 +73,7 @@ public final class EditClock extends Activity {
                 int w = getWidth(), h = getHeight();
                 if (w <= 0 || h <= 0) return;
                 dial.draw(canvas, getContext(), w, h, draft, null, 0, h,
-                    new String[]{"", "82", "Sat 17", "07:30", "24°", "65%", "10:30"}, true);
+                    LockWidgets.SAMPLES, true);
             }
         };
         GradientDrawable wall = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
@@ -144,19 +144,19 @@ public final class EditClock extends Activity {
 
         panel.addView(Miuix.sectionHeader(this, pal, "Widgets"));
         Miuix.Card widgets = new Miuix.Card(this, pal);
-        String[] choices = checkSelfPermission(android.Manifest.permission.READ_CALENDAR) == 0
-            ? GlassDial.CHOICES : java.util.Arrays.copyOf(GlassDial.CHOICES, 6);
+        boolean hasCal = checkSelfPermission(android.Manifest.permission.READ_CALENDAR) == 0;
+        String[] choices = GlassDial.CHOICES.clone();
+        if (!hasCal && choices.length > 6) choices[6] = "Upcoming event (Calendar permission)";
         for (int i = 0; i < 3; i++) {
             final String key = "slot" + i;
             int idx = Math.max(0, Math.min(GlassDial.CHOICES.length - 1, draft.getInt(key)));
             widgets.addRow(Miuix.actionRow(this, pal, "Slot " + (i + 1), null, GlassDial.CHOICES[idx], pal.accent, false, v -> {
-                new AlertDialog.Builder(this).setTitle("Widget slot")
-                    .setSingleChoiceItems(idx == 6 ? GlassDial.CHOICES : choices, idx, (d, n) -> {
-                        d.dismiss();
-                        draft.putInt(key, n);
-                        preview.invalidate();
-                        rebuildPanel();
-                    }).show();
+                Miuix.singleChoice(this, pal, "Widget slot", choices, idx, n -> {
+                    if (n == 6 && !hasCal) return;
+                    draft.putInt(key, n);
+                    preview.invalidate();
+                    rebuildPanel();
+                });
             }));
         }
         panel.addView(widgets);

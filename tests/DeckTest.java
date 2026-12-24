@@ -130,7 +130,17 @@ public final class DeckTest {
 
         assert DeckMath.exchangeEase(0f) == 0f;
         assert Math.abs(DeckMath.exchangeEase(1f) - 1f) < .0001f;
-        assert DeckMath.exchangeEase(.5f) > DeckMath.ease(.5f);
+        assert Math.abs(DeckMath.exchangeEase(.5f) - .5f) < .0001f;
+        assert DeckMath.exchangeEase(.1f) < DeckMath.ease(.1f);
+        assert DeckMath.exchangeEase(.9f) > DeckMath.ease(.9f);
+        for (int i = 1; i <= 20; i++) {
+            assert DeckMath.exchangeEase(i / 20f) > DeckMath.exchangeEase((i - 1) / 20f);
+        }
+        assert DeckMath.morphProgress(200f, 1000f, 200f) == 0f;
+        assert Math.abs(DeckMath.morphProgress(200f, 1000f, 600f) - .5f) < .0001f;
+        assert DeckMath.morphProgress(200f, 1000f, 1050f) == 1f;
+        assert DeckMath.morphProgress(1000f, 200f, 600f) == .5f;
+        assert DeckMath.morphProgress(500f, 500f, 500f) == 1f;
 
         // 5. Scroll position preserved/clamped on single task dismiss
         DeckMath.Order dismissOrder = new DeckMath.Order();

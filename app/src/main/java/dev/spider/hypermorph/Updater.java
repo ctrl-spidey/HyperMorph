@@ -1,13 +1,18 @@
 package dev.spider.hypermorph;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.app.Dialog;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -22,15 +27,15 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * Lightweight GitHub Releases update checker for HyperMorph.
- * Checks ctrl-spidey/HyperMorph latest release and shows a Miuix changelog dialog.
+ * Lightweight GitHub Releases update checker for HyperMorph with native Miuix DayNight UI.
+ * Checks ctrl-spidey/HyperMorph latest release and shows a styled changelog card dialog.
  */
 final class Updater {
     static final String REPO = "ctrl-spidey/HyperMorph";
     static final String RELEASES_URL = "https://github.com/" + REPO + "/releases";
     private static final String LATEST_API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     private static final String PREFS = "hm_updater";
-    private static final long CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L;
+    private static final long CHECK_INTERVAL_MS = 30L * 60L * 1000L;
 
     static final class Info {
         final String tag;
@@ -53,10 +58,17 @@ final class Updater {
     private Updater() {}
 
     static void check(Activity activity, boolean manual) {
+        check(activity, manual, null);
+    }
+
+    static void check(Activity activity, boolean manual, Runnable onStatusChanged) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         SharedPreferences sp = activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE);
         long now = System.currentTimeMillis();
-        if (!manual && now - sp.getLong("lastCheck", 0) < CHECK_INTERVAL_MS) return;
+        if (!manual && now - sp.getLong("lastCheck", 0) < CHECK_INTERVAL_MS) {
+            if (onStatusChanged != null) onStatusChanged.run();
+            return;
+        }
 
         String current = currentVersion(activity);
         if (manual) Toast.makeText(activity, "Checking for updates…", Toast.LENGTH_SHORT).show();
@@ -64,11 +76,16 @@ final class Updater {
         Thread t = new Thread(() -> {
             Info info = fetchLatest();
             if (info != null) {
-                sp.edit().putLong("lastCheck", System.currentTimeMillis())
-                    .putString("latestTag", info.tag).apply();
+                SharedPreferences.Editor ed = sp.edit()
+                    .putLong("lastCheck", System.currentTimeMillis())
+                    .putString("latestTag", info.tag);
+                String skipped = sp.getString("skipped", "");
+                if (!skipped.isEmpty() && isNewer(info.tag, skipped)) ed.remove("skipped");
+                ed.apply();
             }
             activity.runOnUiThread(() -> {
                 if (activity.isFinishing() || activity.isDestroyed()) return;
+                if (onStatusChanged != null) onStatusChanged.run();
                 if (info == null) {
                     if (manual) Toast.makeText(activity, "Couldn't check for updates", Toast.LENGTH_SHORT).show();
                     return;
@@ -78,16 +95,28 @@ final class Updater {
                     return;
                 }
                 if (!manual && info.tag.equals(sp.getString("skipped", ""))) return;
-                showDialog(activity, sp, current, info);
+                showDialog(activity, sp, current, info, onStatusChanged);
             });
         }, "HmUpdater");
         t.setDaemon(true);
         t.start();
     }
 
-    static String currentVersion(Activity activity) {
+    static String cachedUpdateTag(Context ctx) {
+        if (ctx == null) return null;
+        SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String latest = sp.getString("latestTag", "");
+        if (latest.isEmpty()) return null;
+        return isNewer(latest, currentVersion(ctx)) ? latest : null;
+    }
+
+    static boolean hasUpdate(Context ctx) {
+        return cachedUpdateTag(ctx) != null;
+    }
+
+    static String currentVersion(Context ctx) {
         try {
-            PackageInfo pi = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0);
+            PackageInfo pi = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
             return pi.versionName == null ? "0.0.0" : pi.versionName;
         } catch (Throwable t) {
             return "0.0.0";
@@ -105,7 +134,6 @@ final class Updater {
             int cv = i < c.length ? c[i] : 0;
             if (rv != cv) return rv > cv;
         }
-        // Same numeric core: stable (no suffix) is newer than prerelease (-alpha/-beta/-rc).
         boolean rPre = isPreRelease(remoteTag);
         boolean cPre = isPreRelease(current);
         return !rPre && cPre;
@@ -200,52 +228,93 @@ final class Updater {
         return out.toString().trim();
     }
 
-    private static void showDialog(Activity activity, SharedPreferences sp, String current, Info info) {
+    private static void showDialog(Activity activity, SharedPreferences sp, String current, Info info, Runnable onStatusChanged) {
         Miuix.Palette pal = Miuix.Palette.of(activity);
-        int theme = pal.dark
-            ? android.R.style.Theme_DeviceDefault_Dialog_Alert
-            : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
-
-        LinearLayout wrap = new LinearLayout(activity);
-        wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setPadding(Miuix.dp(activity, 22), Miuix.dp(activity, 10), Miuix.dp(activity, 22), Miuix.dp(activity, 6));
-
-        LinearLayout meta = new LinearLayout(activity);
-        meta.setOrientation(LinearLayout.HORIZONTAL);
-        meta.setGravity(Gravity.CENTER_VERTICAL);
-        TextView badge = Miuix.statusPill(activity, current + " → " + info.tag, pal.accent, (pal.accent & 0x00FFFFFF) | 0x22000000);
-        meta.addView(badge);
-        if (info.apkSize > 0) {
-            String sizeText = String.format(Locale.US, "  ·  %.1f MB", info.apkSize / (1024f * 1024f));
-            meta.addView(Miuix.text(activity, sizeText, 12.2f, pal.textSecondary, false));
+        Dialog dialog = new Dialog(activity);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        Window w = dialog.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setDimAmount(pal.dark ? 0.56f : 0.36f);
         }
-        wrap.addView(meta);
 
-        TextView head = Miuix.text(activity, "What's new", 13, pal.textSecondary, true);
+        LinearLayout card = new LinearLayout(activity);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(Miuix.roundStroke(activity, pal.surface, pal.divider, 0.8f, 26));
+        card.setPadding(Miuix.dp(activity, 22), Miuix.dp(activity, 20), Miuix.dp(activity, 22), Miuix.dp(activity, 18));
+
+        LinearLayout top = new LinearLayout(activity);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(Miuix.text(activity, "Update available", 20, pal.textPrimary, true),
+            new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        top.addView(Miuix.statusPill(activity, info.tag, pal.accent, (pal.accent & 0x00FFFFFF) | 0x22000000));
+        card.addView(top);
+
+        String metaText = "Installed: " + current;
+        if (info.apkSize > 0) {
+            metaText += String.format(Locale.US, "  ·  %.1f MB", info.apkSize / (1024f * 1024f));
+        }
+        TextView meta = Miuix.text(activity, metaText, 12.8f, pal.textSecondary, false);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-1, -2);
+        mlp.topMargin = Miuix.dp(activity, 4);
+        card.addView(meta, mlp);
+
+        TextView head = Miuix.text(activity, "What's new", 12.5f, pal.textSecondary, true);
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
         hlp.topMargin = Miuix.dp(activity, 14);
         hlp.bottomMargin = Miuix.dp(activity, 6);
-        wrap.addView(head, hlp);
+        card.addView(head, hlp);
 
         ScrollView sc = new ScrollView(activity);
+        sc.setVerticalScrollBarEnabled(false);
         TextView body = new TextView(activity);
         body.setText(cleanNotes(info.notes));
         body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         body.setTextColor(pal.textPrimary);
-        body.setLineSpacing(0, 1.32f);
-        body.setBackground(Miuix.round(activity, pal.surfaceAlt, 14));
+        body.setLineSpacing(0, 1.34f);
+        body.setBackground(Miuix.round(activity, pal.surfaceAlt, 16));
         body.setPadding(Miuix.dp(activity, 14), Miuix.dp(activity, 12), Miuix.dp(activity, 14), Miuix.dp(activity, 12));
         sc.addView(body);
-        wrap.addView(sc, new LinearLayout.LayoutParams(-1, Miuix.dp(activity, 190)));
+        card.addView(sc, new LinearLayout.LayoutParams(-1, Miuix.dp(activity, 200)));
 
         String targetUrl = info.apkUrl.isEmpty() ? info.pageUrl : info.apkUrl;
-        new AlertDialog.Builder(activity, theme)
-            .setTitle("Update available")
-            .setView(wrap)
-            .setPositiveButton("Download", (d, w) -> openUrl(activity, targetUrl))
-            .setNeutralButton("Skip", (d, w) -> sp.edit().putString("skipped", info.tag).apply())
-            .setNegativeButton("Later", null)
-            .show();
+        LinearLayout actions = new LinearLayout(activity);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-1, -2);
+        alp.topMargin = Miuix.dp(activity, 16);
+
+        TextView later = Miuix.button(activity, pal, "Later", pal.surfaceAlt, pal.textPrimary, v -> dialog.dismiss());
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, -2, 1f);
+        llp.rightMargin = Miuix.dp(activity, 6);
+        actions.addView(later, llp);
+
+        TextView dl = Miuix.button(activity, pal, "Download", pal.accent, pal.accentOn, v -> {
+            dialog.dismiss();
+            openUrl(activity, targetUrl);
+        });
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, -2, 1.3f);
+        dlp.leftMargin = Miuix.dp(activity, 6);
+        actions.addView(dl, dlp);
+        card.addView(actions, alp);
+
+        TextView skip = Miuix.text(activity, "Skip this version", 12.5f, pal.textTertiary, true);
+        skip.setGravity(Gravity.CENTER);
+        skip.setPadding(0, Miuix.dp(activity, 10), 0, Miuix.dp(activity, 2));
+        skip.setOnClickListener(v -> {
+            sp.edit().putString("skipped", info.tag).apply();
+            dialog.dismiss();
+            if (onStatusChanged != null) onStatusChanged.run();
+        });
+        card.addView(skip, new LinearLayout.LayoutParams(-1, -2));
+
+        dialog.setContentView(card);
+        dialog.show();
+        if (w != null) {
+            int screenW = activity.getResources().getDisplayMetrics().widthPixels;
+            int width = Math.min(Miuix.dp(activity, 420), screenW - Miuix.dp(activity, 40));
+            w.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
     }
 
     static void openUrl(Activity activity, String url) {

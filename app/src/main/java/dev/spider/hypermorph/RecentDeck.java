@@ -52,11 +52,15 @@ public final class RecentDeck {
     private static final int OWNER_TAG = 0x7e427186;
     private static final int BADGE_TAG = 0x7e427187;
     private static final int TOGGLE_TAG = 0x7e427188;
+    private static final int THUMB_TAG = 0x7e427189;
+    private static final long MORPH_FALLBACK_MS = 280L;
+    private static final long MORPH_MAX_MS = 900L;
 
-    private static final int RING_SIZE = 32;
+    private static final int RING_SIZE = 128;
     private static final Object[] poseKeys = new Object[RING_SIZE];
     private static final CardPose[] poseVals = new CardPose[RING_SIZE];
     private static int poseCursor;
+    private static Object activeScratchTransform;
     static {
         for (int i = 0; i < RING_SIZE; i++) poseVals[i] = new CardPose();
     }
@@ -83,7 +87,15 @@ public final class RecentDeck {
         float rotX;
         float rotY;
         float folded;
+        float elev;
         boolean active;
+        // Phase-locked 3D <-> 2D morph state used during animated relayouts (e.g. single-task dismiss).
+        boolean morphing;
+        int morphAxis; // 0=centerX, 1=centerY, 2=width, 3=height, 4=time fallback
+        long morphStartMs;
+        float startCoord, endCoord;
+        float startProm, startRotX, startRotY, startFolded, startElev;
+        float endProm, endRotX, endRotY, endFolded, endElev;
 
         void set(float prominence, float rotX, float rotY, float folded, boolean active) {
             this.prominence = prominence;
@@ -95,6 +107,97 @@ public final class RecentDeck {
 
         void copyFrom(CardPose other) {
             set(other.prominence, other.rotX, other.rotY, other.folded, other.active);
+            this.morphing = false;
+        }
+
+        void startMorph(View v, RectF toRect, CardPose target, float targetElev, long nowMs) {
+            float sW = v.getWidth(), sH = v.getHeight();
+            float sX = v.getLeft() + sW * .5f, sY = v.getTop() + sH * .5f;
+            float eW = toRect.width(), eH = toRect.height();
+            float eX = toRect.centerX(), eY = toRect.centerY();
+
+            startProm = prominence;
+            startFolded = folded;
+            startRotX = v.getRotationX();
+            startRotY = v.getRotationY();
+            startElev = v.getElevation();
+
+            endProm = target.prominence;
+            endFolded = target.folded;
+            endRotX = target.rotX;
+            endRotY = target.rotY;
+            endElev = targetElev;
+            active = target.active;
+
+            float dx = Math.abs(eX - sX);
+            float dy = Math.abs(eY - sY);
+            float dw = Math.abs(eW - sW);
+            float dh = Math.abs(eH - sH);
+            float best = Math.max(Math.max(dx, dy), Math.max(dw, dh));
+            if (best < 2f) {
+                morphAxis = 4;
+                startCoord = 0f;
+                endCoord = 1f;
+            } else if (dh >= dw && dh >= dy && dh >= dx) {
+                morphAxis = 3;
+                startCoord = sH;
+                endCoord = eH;
+            } else if (dw >= dy && dw >= dx) {
+                morphAxis = 2;
+                startCoord = sW;
+                endCoord = eW;
+            } else if (dy >= dx) {
+                morphAxis = 1;
+                startCoord = sY;
+                endCoord = eY;
+            } else {
+                morphAxis = 0;
+                startCoord = sX;
+                endCoord = eX;
+            }
+            morphStartMs = nowMs;
+            morphing = true;
+            // Hold current visual state cleanly on frame 0 until LTRB animator starts stepping.
+            prominence = startProm;
+            folded = startFolded;
+            rotX = startRotX;
+            rotY = startRotY;
+            elev = startElev;
+        }
+
+        float stepMorph(View v, long nowMs) {
+            long elapsed = Math.max(0L, nowMs - morphStartMs);
+            float t;
+            boolean done;
+            if (morphAxis == 4) {
+                float raw = Math.min(1f, (float) elapsed / MORPH_FALLBACK_MS);
+                t = DeckMath.exchangeEase(raw);
+                done = raw >= 1f;
+            } else {
+                float cur = switch (morphAxis) {
+                    case 0 -> v.getLeft() + v.getWidth() * .5f;
+                    case 1 -> v.getTop() + v.getHeight() * .5f;
+                    case 2 -> v.getWidth();
+                    default -> v.getHeight();
+                };
+                t = DeckMath.morphProgress(startCoord, endCoord, cur);
+                done = elapsed > MORPH_MAX_MS || (elapsed > 80L && Math.abs(cur - endCoord) < 1f);
+            }
+            if (done) {
+                prominence = endProm;
+                folded = endFolded;
+                rotX = endRotX;
+                rotY = endRotY;
+                elev = endElev;
+                morphing = false;
+                return 1f;
+            }
+            prominence = DeckMath.mix(startProm, endProm, t);
+            folded = DeckMath.mix(startFolded, endFolded, t);
+            rotX = DeckMath.mix(startRotX, endRotX, t);
+            rotY = DeckMath.mix(startRotY, endRotY, t);
+            elev = DeckMath.mix(startElev, endElev, t);
+            return t;
         }
     }
 
@@ -204,8 +307,9 @@ public final class RecentDeck {
     private static Field fThumbTask, fBitmapShader, fTaskIcon, fTaskKey, fKeyId;
     private static Field fInfoRot, fInfoPivotX, fInfoPivotY, fInfoWRot, fInfoHRot, fInfoScale, fInfoWScaled, fInfoHScaled;
     private static Field fRecentsView, fTaskStackView;
+    private static Field fThStack, fThTasks, fThCurTransforms, fThFinalTransforms, fThTmpTransform;
     private static Method mKeyPkg, mHeaderHeight, mScrollPGap, mGetStackScroll, mAnimateScroll;
-    private static Method mDeltaPForX, mXForDeltaP, mIsTouchInView, mGetTask, mSplitSelect, mRelayout;
+    private static Method mDeltaPForX, mXForDeltaP, mIsTouchInView, mGetTask, mSplitSelect, mRelayout, mIsImmediate, mIsIgnoredTask;
     private static Object immediateProps;
 
     private static Field reqField(Class<?> cls, String name) {
@@ -438,6 +542,26 @@ public final class RecentDeck {
         }
     }
 
+    private static void applyVisuals(View v, float rotX, float rotY, float prominence, float cachedCam) {
+        if (Math.abs(rotX) > .01f || Math.abs(rotY) > .01f) {
+            if (Float.compare(v.getCameraDistance(), cachedCam) != 0) v.setCameraDistance(cachedCam);
+        }
+        if (Math.abs(v.getRotationY() - rotY) > .01f) v.setRotationY(rotY);
+        if (Math.abs(v.getRotationX() - rotX) > .01f) v.setRotationX(rotX);
+
+        if (v.getTag(HEADER_TAG) instanceof View header) {
+            float hAlpha = DeckMath.clamp01((prominence - .42f) / .48f);
+            if (Math.abs(header.getAlpha() - hAlpha) > .02f) header.setAlpha(hAlpha);
+            float scale = DeckMath.mix(.92f, 1f, prominence);
+            if (Math.abs(header.getScaleX() - scale) > .01f) {
+                header.setPivotX(0f);
+                header.setPivotY(header.getHeight());
+                header.setScaleX(scale);
+                header.setScaleY(scale);
+            }
+        }
+    }
+
     private static Class<?> type(ClassLoader cl, String name) { return findClass(BASE + name, cl); }
 
     private static Drawable loadTaskIcon(View v, Object task) {
@@ -558,6 +682,13 @@ public final class RecentDeck {
             Log.w(TAG, "Upright snapshot hook unavailable", t);
         }
 
+        Class<?> touchHandler = type(cl, "views.TaskStackViewTouchHandler");
+        fThStack = reqField(touchHandler, "mTaskStackView");
+        fThTasks = reqField(touchHandler, "mCurrentTasks");
+        fThCurTransforms = reqField(touchHandler, "mCurrentTaskTransforms");
+        fThFinalTransforms = reqField(touchHandler, "mFinalTaskTransforms");
+        fThTmpTransform = reqField(touchHandler, "mTmpTransform");
+
         mHeaderHeight = optMethod(thumb, "getTaskViewHeaderHeight");
         mScrollPGap = optMethod(base, "getScrollPGap");
         mGetStackScroll = optMethod(scroller, "getStackScroll");
@@ -567,8 +698,15 @@ public final class RecentDeck {
         mIsTouchInView = optMethod(stackView, "isTouchPointInView", float.class, float.class, taskView);
         mGetTask = optMethod(taskView, "getTask");
         mSplitSelect = optMethod(recentsView, "isInSplitSelectState");
+        mIsIgnoredTask = optMethod(stackView, "isIgnoredTask", taskModel);
         try {
-            Class<?> animProps = type(cl, "views.AnimationProps");
+            Class<?> animProps;
+            try {
+                animProps = findClass("com.android.systemui.shared.recents.utilities.AnimationProps", cl);
+            } catch (Throwable ignored) {
+                animProps = type(cl, "views.AnimationProps");
+            }
+            mIsImmediate = optMethod(animProps, "isImmediate");
             Field fImm = reqField(animProps, "IMMEDIATE");
             immediateProps = fImm.get(null);
             mRelayout = optMethod(stackView, "relayoutTaskViews", animProps);
@@ -768,13 +906,12 @@ public final class RecentDeck {
             float x = DeckMath.mix(xSide, xTop, blend);
             float y = DeckMath.mix(ySide, yTop, blend);
 
-            float clamped = DeckMath.clamp01(rawF);
-            float arc = 4f * clamped * (1f - clamped);
+            float arc = 4f * f * (1f - f);
             if (direct && (isFromHero || isToHero)) {
-                float swing = arc * (isToHero ? -.055f : .055f);
+                float swing = arc * (isToHero ? -.048f : .048f);
                 x += swing * blend;
-                y += swing * .65f * (1f - blend);
-                if (isFromHero) alpha *= 1f - .28f * arc;
+                y += swing * .62f * (1f - blend);
+                if (isFromHero) alpha *= 1f - .24f * arc;
             } else if (prominence < .5f) {
                 alpha *= DeckMath.mix(.94f, 1f, prominence * 2f);
             }
@@ -790,11 +927,11 @@ public final class RecentDeck {
             y = bounds.top + bh * y;
             r.set(x - w * .5f, y - h * .5f, x + w * .5f, y + h * .5f);
 
-            float rotT = direct && isToHero ? DeckMath.clamp01(f * 1.15f) : f;
-            float rotXSide = DeckMath.mix(DeckMath.tiltX(from, count, false, wide, isFromHero), DeckMath.tiltX(to, count, false, wide, isToHero), rotT);
-            float rotYSide = DeckMath.mix(DeckMath.tiltY(from, count, false, wide, isFromHero), DeckMath.tiltY(to, count, false, wide, isToHero), rotT);
-            float rotXTop = DeckMath.mix(DeckMath.tiltX(from, count, true, wide, isFromHero), DeckMath.tiltX(to, count, true, wide, isToHero), rotT);
-            float rotYTop = DeckMath.mix(DeckMath.tiltY(from, count, true, wide, isFromHero), DeckMath.tiltY(to, count, true, wide, isToHero), rotT);
+            // Keep 3D tilt locked to the exact same continuous curve as position & size (no early 1.15f clamp cliff).
+            float rotXSide = DeckMath.mix(DeckMath.tiltX(from, count, false, wide, isFromHero), DeckMath.tiltX(to, count, false, wide, isToHero), f);
+            float rotYSide = DeckMath.mix(DeckMath.tiltY(from, count, false, wide, isFromHero), DeckMath.tiltY(to, count, false, wide, isToHero), f);
+            float rotXTop = DeckMath.mix(DeckMath.tiltX(from, count, true, wide, isFromHero), DeckMath.tiltX(to, count, true, wide, isToHero), f);
+            float rotYTop = DeckMath.mix(DeckMath.tiltY(from, count, true, wide, isFromHero), DeckMath.tiltY(to, count, true, wide, isToHero), f);
             pose.set(prominence, DeckMath.mix(rotXSide, rotXTop, blend), DeckMath.mix(rotYSide, rotYTop, blend), 1f - prominence, true);
 
             float zBias = DeckMath.mix(DeckMath.stripZBias(from, isFromHero), DeckMath.stripZBias(to, isToHero), f);
@@ -942,6 +1079,7 @@ public final class RecentDeck {
                     }
                     boolean wide = sw > stack.getHeight();
                     boolean top = liveTop;
+                    long nowMs = android.os.SystemClock.uptimeMillis();
                     for (int i = 0; i < count; i++) {
                         View v = stack.getChildAt(i);
                         if (!taskView.isInstance(v)) continue;
@@ -951,6 +1089,19 @@ public final class RecentDeck {
                         CardPose pose = v.getTag(POSE_TAG) instanceof CardPose cp ? cp : null;
                         float rotX, rotY, prominence;
                         if (pose != null && pose.active) {
+                            if (pose.morphing) {
+                                float prevFolded = pose.folded;
+                                pose.stepMorph(v, nowMs);
+                                if (Math.abs(v.getElevation() - pose.elev) >= .25f || (pose.elev == 0f && v.getElevation() != 0f)) {
+                                    v.setElevation(pose.elev);
+                                }
+                                if (Math.abs(pose.folded - prevFolded) > .001f &&
+                                    (pose.folded > .35f || prevFolded > .35f) &&
+                                    v.getTag(THUMB_TAG) instanceof View tv) {
+                                    tv.invalidate();
+                                }
+                                if (pose.morphing && pose.morphAxis == 4) v.postInvalidateOnAnimation();
+                            }
                             rotX = pose.rotX;
                             rotY = pose.rotY;
                             prominence = pose.prominence;
@@ -964,23 +1115,7 @@ public final class RecentDeck {
                             rotX = top ? 6f * DeckMath.ease(folded) : 0f;
                         }
 
-                        if (Math.abs(rotX) > .01f || Math.abs(rotY) > .01f) {
-                            if (Float.compare(v.getCameraDistance(), cachedCam) != 0) v.setCameraDistance(cachedCam);
-                        }
-                        if (Math.abs(v.getRotationY() - rotY) > .05f) v.setRotationY(rotY);
-                        if (Math.abs(v.getRotationX() - rotX) > .05f) v.setRotationX(rotX);
-
-                        if (v.getTag(HEADER_TAG) instanceof View header) {
-                            float hAlpha = DeckMath.clamp01((prominence - .42f) / .48f);
-                            if (Math.abs(header.getAlpha() - hAlpha) > .02f) header.setAlpha(hAlpha);
-                            float scale = DeckMath.mix(.92f, 1f, prominence);
-                            if (Math.abs(header.getScaleX() - scale) > .01f) {
-                                header.setPivotX(0f);
-                                header.setPivotY(header.getHeight());
-                                header.setScaleX(scale);
-                                header.setScaleY(scale);
-                            }
-                        }
+                        applyVisuals(v, rotX, rotY, prominence, cachedCam);
                     }
                 } catch (Throwable error) {
                     if (!warned) { warned = true; Log.w(TAG, "Preview tilt", error); }
@@ -998,18 +1133,40 @@ public final class RecentDeck {
         hook(transform, "applyToTaskView", p -> {
             View v = (View) p.args[0];
             watch.accept(v);
+            // During single-task swipe-to-dismiss, updateTaskViewTransforms drives pose interpolation
+            // directly from mCurrentTaskTransforms -> mFinalTaskTransforms using the reused scratch
+            // mTmpTransform, so skip overwriting POSE_TAG/elevation from the scratch instance.
+            if (p.thisObject == activeScratchTransform) return;
+            if (!fVisible.getBoolean(p.thisObject)) return;
+            float z = fTransZ.getFloat(p.thisObject);
+            float targetElev = Math.max(0f, Math.min(18f, z * 1.15f));
+            boolean immediate = true;
+            if (p.args.length >= 3 && p.args[2] != null && mIsImmediate != null) {
+                immediate = Boolean.TRUE.equals(mIsImmediate.invoke(p.args[2]));
+            }
             CardPose src = findPose(p.thisObject);
             if (src != null) {
-                CardPose dst = v.getTag(POSE_TAG) instanceof CardPose cp ? cp : new CardPose();
+                boolean hadDst = v.getTag(POSE_TAG) instanceof CardPose;
+                CardPose dst = hadDst ? (CardPose) v.getTag(POSE_TAG) : new CardPose();
+                RectF toRect = (RectF) fRect.get(p.thisObject);
+                boolean canMorph = !immediate && hadDst && v.getWidth() > 0 && v.getHeight() > 0 &&
+                    toRect != null && !toRect.isEmpty() &&
+                    (Math.abs(src.rotY - v.getRotationY()) > .25f ||
+                     Math.abs(src.rotX - v.getRotationX()) > .25f ||
+                     Math.abs(src.prominence - dst.prominence) > .01f ||
+                     Math.abs(targetElev - v.getElevation()) > .4f);
+                if (canMorph) {
+                    // Phase-lock 3D tilt, header, badge and elevation to MIUI's LTRB animation on dismiss/relayout.
+                    dst.startMorph(v, toRect, src, targetElev, android.os.SystemClock.uptimeMillis());
+                    v.setTag(POSE_TAG, dst);
+                    return;
+                }
                 dst.copyFrom(src);
+                dst.elev = targetElev;
                 v.setTag(POSE_TAG, dst);
             }
-            if (fVisible.getBoolean(p.thisObject)) {
-                float z = fTransZ.getFloat(p.thisObject);
-                float targetElev = Math.max(0f, Math.min(18f, z * 1.15f));
-                if (Math.abs(v.getElevation() - targetElev) >= 2.5f || (targetElev == 0f && v.getElevation() != 0f)) {
-                    v.setElevation(targetElev);
-                }
+            if (Math.abs(v.getElevation() - targetElev) >= .25f || (targetElev == 0f && v.getElevation() != 0f)) {
+                v.setElevation(targetElev);
             }
         });
 
@@ -1019,6 +1176,7 @@ public final class RecentDeck {
             v.setRotationY(0f);
             v.setRotationX(0f);
             v.setTag(POSE_TAG, null);
+            v.setTag(THUMB_TAG, null);
             if (v.getTag(HEADER_TAG) instanceof View header) {
                 header.setAlpha(1f);
                 header.setScaleX(1f);
@@ -1026,7 +1184,82 @@ public final class RecentDeck {
             }
         });
 
-        hook(type(cl, "views.TaskStackViewTouchHandler"), "findViewAtPoint", p -> {
+        XposedBridge.hookAllMethods(touchHandler, "updateTaskViewTransforms", new XC_MethodHook() {
+            protected void beforeHookedMethod(MethodHookParam p) {
+                try {
+                    activeScratchTransform = fThTmpTransform.get(p.thisObject);
+                } catch (Throwable ignored) {}
+            }
+
+            protected void afterHookedMethod(MethodHookParam p) {
+                activeScratchTransform = null;
+                if (p.hasThrowable() || p.args.length == 0 || !(p.args[0] instanceof Float rawProgress)) return;
+                try {
+                    if (!(fThStack.get(p.thisObject) instanceof ViewGroup stack)) return;
+                    if (!horizontal.isInstance(fLayoutAlgo.get(stack))) return;
+                    int sw = stack.getWidth();
+                    if (sw <= 0) return;
+                    java.util.List<?> curTasks = (java.util.List<?>) fThTasks.get(p.thisObject);
+                    java.util.List<?> curTransforms = (java.util.List<?>) fThCurTransforms.get(p.thisObject);
+                    java.util.List<?> finalTransforms = (java.util.List<?>) fThFinalTransforms.get(p.thisObject);
+                    if (curTasks == null || curTransforms == null || finalTransforms == null) return;
+
+                    float eased = DeckMath.ease(DeckMath.clamp01(rawProgress));
+                    float cachedCam = stack.getResources().getDisplayMetrics().density * sw * DeckMath.CAM_FACTOR;
+                    int n = stack.getChildCount();
+                    for (int i = 0; i < n; i++) {
+                        View v = stack.getChildAt(i);
+                        if (!taskView.isInstance(v)) continue;
+                        Object task = mGetTask.invoke(v);
+                        if (task == null) continue;
+                        if (mIsIgnoredTask != null && Boolean.TRUE.equals(mIsIgnoredTask.invoke(stack, task))) continue;
+                        int idx = curTasks.indexOf(task);
+                        if (idx < 0 || idx >= curTransforms.size() || idx >= finalTransforms.size()) continue;
+                        Object fromT = curTransforms.get(idx);
+                        Object toT = finalTransforms.get(idx);
+                        CardPose fromPose = findPose(fromT);
+                        CardPose toPose = findPose(toT);
+                        if (fromPose == null && toPose == null) continue;
+                        if (fromPose == null) fromPose = toPose;
+                        if (toPose == null) toPose = fromPose;
+
+                        CardPose dst = v.getTag(POSE_TAG) instanceof CardPose cp ? cp : new CardPose();
+                        float prevFolded = dst.folded;
+                        dst.morphing = false;
+                        dst.active = fromPose.active || toPose.active;
+                        dst.prominence = DeckMath.mix(fromPose.prominence, toPose.prominence, eased);
+                        dst.rotX = DeckMath.mix(fromPose.rotX, toPose.rotX, eased);
+                        dst.rotY = DeckMath.mix(fromPose.rotY, toPose.rotY, eased);
+                        dst.folded = DeckMath.mix(fromPose.folded, toPose.folded, eased);
+
+                        float zFrom = fTransZ.getFloat(fromT);
+                        float zTo = fTransZ.getFloat(toT);
+                        float elev = Math.max(0f, Math.min(18f, DeckMath.mix(zFrom, zTo, eased) * 1.15f));
+                        dst.elev = elev;
+                        v.setTag(POSE_TAG, dst);
+
+                        if (Math.abs(v.getElevation() - elev) >= .25f || (elev == 0f && v.getElevation() != 0f)) {
+                            v.setElevation(elev);
+                        }
+                        float aFrom = fAlpha.getFloat(fromT);
+                        float aTo = fAlpha.getFloat(toT);
+                        if (Math.abs(aTo - aFrom) > .01f) {
+                            v.setAlpha(DeckMath.mix(aFrom, aTo, eased));
+                        }
+                        applyVisuals(v, dst.rotX, dst.rotY, dst.prominence, cachedCam);
+                        if (Math.abs(dst.folded - prevFolded) > .001f &&
+                            (dst.folded > .35f || prevFolded > .35f) &&
+                            v.getTag(THUMB_TAG) instanceof View tv) {
+                            tv.invalidate();
+                        }
+                    }
+                } catch (Throwable error) {
+                    if (!warned) { warned = true; Log.w(TAG, "Dismiss morph", error); }
+                }
+            }
+        });
+
+        hook(touchHandler, "findViewAtPoint", p -> {
             if (!(p.getResult() instanceof View hit) || !(hit.getParent() instanceof ViewGroup stack)) return;
             if (fIsShowingMenu.getBoolean(stack) || !horizontal.isInstance(fLayoutAlgo.get(stack))) return;
             View front = hit;
@@ -1089,9 +1322,12 @@ public final class RecentDeck {
                     if (taskView.isInstance(parent)) {
                         owner = parent;
                         v.setTag(OWNER_TAG, owner);
+                        owner.setTag(THUMB_TAG, v);
                         break;
                     }
                 }
+            } else if (owner.getTag(THUMB_TAG) != v) {
+                owner.setTag(THUMB_TAG, v);
             }
 
             BadgeCache bc = (BadgeCache) v.getTag(BADGE_TAG);
@@ -1143,8 +1379,7 @@ public final class RecentDeck {
             }
 
             if (drawBadge) {
-                int rawA = (int) (255 * DeckMath.clamp01((pose.folded - .35f) / .4f));
-                int qA = rawA >= 240 ? 255 : (rawA & ~15);
+                int qA = Math.max(0, Math.min(255, (int) (255 * DeckMath.clamp01((pose.folded - .35f) / .4f))));
                 if (qA > 0) {
                     if (bc.bAlpha != qA) {
                         icon.setAlpha(qA);
@@ -1156,6 +1391,6 @@ public final class RecentDeck {
             }
         });
 
-        Log.i(TAG, "Installed OriginOS 7 Workbench hooks (0.31.4)");
+        Log.i(TAG, "Installed OriginOS 7 Workbench hooks (0.31.7)");
     }
 }

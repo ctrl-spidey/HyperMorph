@@ -1,10 +1,11 @@
 package dev.spider.hypermorph.ui;
 
 import android.animation.ValueAnimator;
-import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.*;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.content.res.ColorStateList;
@@ -12,6 +13,7 @@ import android.util.TypedValue;
 import android.view.*;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.*;
+import java.util.function.IntConsumer;
 
 /**
  * Lightweight pure-Java HyperOS 3 / Miuix design system.
@@ -386,13 +388,124 @@ public final class Miuix {
         anim.start();
     }
 
+    private static Dialog showCardDialog(Context ctx, Palette p, LinearLayout card) {
+        Dialog dialog = new Dialog(ctx);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        Window w = dialog.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setDimAmount(p.dark ? 0.56f : 0.36f);
+        }
+        dialog.setContentView(card);
+        dialog.show();
+        if (w != null) {
+            int screenW = ctx.getResources().getDisplayMetrics().widthPixels;
+            int width = Math.min(dp(ctx, 420), screenW - dp(ctx, 40));
+            w.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        return dialog;
+    }
+
     public static void confirm(Context ctx, String title, String message, String action, Runnable onYes) {
-        new AlertDialog.Builder(ctx)
-            .setTitle(title)
-            .setMessage(message)
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton(action, (d, w) -> onYes.run())
-            .show();
+        Palette p = Palette.of(ctx);
+        LinearLayout card = new LinearLayout(ctx);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(roundStroke(ctx, p.surface, p.divider, 0.8f, 26));
+        card.setPadding(dp(ctx, 22), dp(ctx, 20), dp(ctx, 22), dp(ctx, 18));
+
+        card.addView(text(ctx, title, 19, p.textPrimary, true));
+        TextView msg = text(ctx, message, 13.5f, p.textSecondary, false);
+        msg.setLineSpacing(0, 1.32f);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-1, -2);
+        mlp.topMargin = dp(ctx, 8);
+        card.addView(msg, mlp);
+
+        LinearLayout actions = new LinearLayout(ctx);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-1, -2);
+        alp.topMargin = dp(ctx, 18);
+
+        Dialog[] ref = new Dialog[1];
+        TextView cancel = button(ctx, p, "Cancel", p.surfaceAlt, p.textPrimary, v -> {
+            if (ref[0] != null) ref[0].dismiss();
+        });
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, -2, 1f);
+        clp.rightMargin = dp(ctx, 6);
+        actions.addView(cancel, clp);
+
+        TextView ok = button(ctx, p, action, p.accent, p.accentOn, v -> {
+            if (ref[0] != null) ref[0].dismiss();
+            onYes.run();
+        });
+        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(0, -2, 1f);
+        olp.leftMargin = dp(ctx, 6);
+        actions.addView(ok, olp);
+        card.addView(actions, alp);
+
+        ref[0] = showCardDialog(ctx, p, card);
+    }
+
+    public static void singleChoice(Context ctx, Palette p, String title, String[] choices, int current, IntConsumer onPick) {
+        LinearLayout card = new LinearLayout(ctx);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(roundStroke(ctx, p.surface, p.divider, 0.8f, 26));
+        card.setPadding(dp(ctx, 20), dp(ctx, 20), dp(ctx, 20), dp(ctx, 16));
+
+        TextView tvTitle = text(ctx, title, 19, p.textPrimary, true);
+        tvTitle.setPadding(dp(ctx, 4), 0, dp(ctx, 4), dp(ctx, 12));
+        card.addView(tvTitle);
+
+        ScrollView sc = new ScrollView(ctx);
+        sc.setVerticalScrollBarEnabled(false);
+        LinearLayout list = new LinearLayout(ctx);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setBackground(round(ctx, p.surfaceAlt, 16));
+        list.setClipToOutline(true);
+
+        Dialog[] ref = new Dialog[1];
+        for (int i = 0; i < choices.length; i++) {
+            final int pos = i;
+            if (i > 0) {
+                View line = new View(ctx);
+                line.setBackgroundColor(p.divider);
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, Math.max(1, dp(ctx, 0.6f)));
+                dlp.leftMargin = dp(ctx, 16);
+                dlp.rightMargin = dp(ctx, 16);
+                list.addView(line, dlp);
+            }
+            boolean sel = i == current;
+            LinearLayout item = new LinearLayout(ctx);
+            item.setOrientation(LinearLayout.HORIZONTAL);
+            item.setGravity(Gravity.CENTER_VERTICAL);
+            item.setMinimumHeight(dp(ctx, 46));
+            item.setPadding(dp(ctx, 16), dp(ctx, 10), dp(ctx, 16), dp(ctx, 10));
+            item.setBackground(ripple(ctx, sel ? p.surfaceSelected : 0, p.ripple, 0));
+            item.addView(text(ctx, choices[i], 14.5f, sel ? p.accent : p.textPrimary, sel),
+                new LinearLayout.LayoutParams(0, -2, 1f));
+            if (sel) {
+                item.addView(text(ctx, "✓", 15, p.accent, true));
+            }
+            item.setClickable(true);
+            item.setOnClickListener(v -> {
+                if (ref[0] != null) ref[0].dismiss();
+                onPick.accept(pos);
+            });
+            list.addView(item);
+        }
+        sc.addView(list);
+        int maxH = Math.min(dp(ctx, 360), Math.round(ctx.getResources().getDisplayMetrics().heightPixels * 0.50f));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1,
+            choices.length > 7 ? maxH : ViewGroup.LayoutParams.WRAP_CONTENT);
+        card.addView(sc, slp);
+
+        TextView cancel = button(ctx, p, "Cancel", p.surfaceAlt, p.textPrimary, v -> {
+            if (ref[0] != null) ref[0].dismiss();
+        });
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
+        clp.topMargin = dp(ctx, 14);
+        card.addView(cancel, clp);
+
+        ref[0] = showCardDialog(ctx, p, card);
     }
 
     /** HyperOS 3 animated capsule switch. */

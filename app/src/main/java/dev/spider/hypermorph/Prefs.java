@@ -118,6 +118,12 @@ public class Prefs extends ContentProvider {
             out.putString("recentDeck",p.getBoolean("recentDeck",true)?"1":"0");
             out.putString("deckTop",p.getBoolean("deckTop",false)?"1":"0");
             out.putString("privateTasks",p.getString("privateTasks",""));
+            out.putString("icehome_dark_icons_on",p.getBoolean("darkIcons",false)?"1":"0");
+            out.putString("icehome_dark_icons_live",p.getBoolean("darkIconsLive",false)?"1":"0");
+            String iconPack=p.getString("iconPack","");
+            out.putString("icehome_icon_pack",iconPack==null?"":iconPack.trim());
+            out.putString("icehome_icon_pack_on",(iconPack!=null && !iconPack.trim().isEmpty())?"1":"0");
+            out.putString("icehome_icon_pack_mask",p.getBoolean("iconPackMask",true)?"1":"0");
             boolean gaming=p.getBoolean("gaming",true);
             out.putString("icehome_auto_game",gaming?"1":"0");
             out.putString("icehome_exclude",gaming?p.getString("games",""):"");

@@ -40,12 +40,20 @@ public class LockTest {
         if (PhotoStyle.NAMES.length != 10) throw new AssertionError("PhotoStyle mismatch");
         if (QuickActions.names.length != QuickActions.packages.length || QuickActions.names.length != 9)
             throw new AssertionError("QuickActions mismatch");
-        // Verify GitHub updater semantic version checks.
+        // Verify LockWidgets catalog, samples, percentage bars, and GitHub updater version checks.
+        if (LockWidgets.NAMES.length != 17 || LockWidgets.SAMPLES.length != 17 || LockWidgets.MINI.length != 17)
+            throw new AssertionError("LockWidgets length mismatch");
+        if (!LockWidgets.NAMES[3].equals("Next alarm") || !LockWidgets.NAMES[6].equals("Upcoming event"))
+            throw new AssertionError("LockWidgets legacy indices shifted");
+        if (!LockWidgets.isBarSlot(1) || !LockWidgets.isBarSlot(11) || !LockWidgets.isBarSlot(15) || LockWidgets.isBarSlot(3))
+            throw new AssertionError("LockWidgets isBarSlot wrong");
+        if (Math.abs(LockWidgets.parsePercent("60%") - 60f) > 0.01f || LockWidgets.parsePercent("—") != 0f)
+            throw new AssertionError("LockWidgets parsePercent wrong");
         if (!Updater.isNewer("v0.31.3-alpha", "0.31.2-alpha")) throw new AssertionError("isNewer patch failed");
         if (!Updater.isNewer("v0.31.2", "0.31.2-alpha")) throw new AssertionError("isNewer stable>pre failed");
         if (!Updater.isNewer("v1.0.0", "0.31.2-alpha")) throw new AssertionError("isNewer major failed");
         if (Updater.isNewer("v0.31.2-alpha", "0.31.2-alpha")) throw new AssertionError("isNewer eq failed");
         if (Updater.isNewer("v0.31.1-alpha", "0.31.2-alpha")) throw new AssertionError("isNewer older failed");
-        System.out.println("LockTest passed: 17 styles, 28 fonts, 18 colours, 7 finishes, 10 photo effects, 9 shortcuts, 1440 prose times, updater OK");
+        System.out.println("LockTest passed: 17 styles, 28 fonts, 18 colours, 7 finishes, 10 photo effects, 9 shortcuts, 17 widgets, 1440 prose times, updater OK");
     }
 }

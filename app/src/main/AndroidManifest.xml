@@ -14,6 +14,13 @@
   <package android:name="com.miui.aod"/>
   <package android:name="com.android.thememanager"/>
   <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
+  <intent><action android:name="org.adw.launcher.THEMES"/></intent>
+  <intent><action android:name="com.novalauncher.THEME"/></intent>
+  <intent><action android:name="ch.deletescape.lawnchair.ICONPACK"/></intent>
+  <intent><action android:name="com.anddoes.launcher.THEME"/></intent>
+  <intent><action android:name="com.gau.go.launcherex.theme"/></intent>
+  <intent><action android:name="com.fede.launcher.THEME_ICONPACK"/></intent>
+  <intent><action android:name="com.teslacoilsw.launcher.THEME"/></intent>
  </queries>
  <application android:label="HyperMorph" android:icon="@drawable/icon" android:allowBackup="false" android:theme="@style/HyperMorphTheme">
   <meta-data android:name="xposedmodule" android:value="true"/>

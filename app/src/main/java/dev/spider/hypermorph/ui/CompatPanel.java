@@ -55,7 +55,7 @@ public final class CompatPanel {
         "dial", "immersive", "vertical", "depth", "editorTools",
         "glass", "blur", "motion", "lockStack", "player", "playerLarge", "playerArt",
         "gaming", "ccGlass", "lightCC", "bannerGlass", "curtain", "pinFace", "keys",
-        "recentDeck", "deckTop", "highRefresh", "frameBudget",
+        "recentDeck", "deckTop", "highRefresh", "frameBudget", "darkIcons", "darkIconsLive", "iconPackMask",
         "icehome_resize_on", "icehome_widgets_on", "icehome_genie_on",
         "icehome_curtain_on", "icehome_folder_morph_on", "icehome_dock_glass_on",
         "icehome_icon_glass_on", "icehome_folder_glass_on", "icehome_press_on",
@@ -204,6 +204,8 @@ public final class CompatPanel {
             sb.append(enabled.isEmpty() ? "none" : String.join(", ", enabled)).append('\n');
             sb.append("Excluded games count: ").append(countCsv(prefs.getString("games", ""))).append('\n');
             sb.append("Blurred Recents count: ").append(countCsv(prefs.getString("privateTasks", ""))).append('\n');
+            String pack = prefs.getString("iconPack", "");
+            if (pack != null && !pack.isEmpty()) sb.append("Icon pack: ").append(pack).append('\n');
             sb.append("Reset timestamp: ").append(prefs.getLong("reset", 0)).append('\n');
         }
         return sb.toString().trim();
@@ -211,7 +213,7 @@ public final class CompatPanel {
 
     private static boolean defaultBool(SharedPreferences prefs, String key) {
         if ("recentDeck".equals(key) || "gaming".equals(key) || "lightCC".equals(key)
-            || "highRefresh".equals(key) || "frameBudget".equals(key)
+            || "highRefresh".equals(key) || "frameBudget".equals(key) || "iconPackMask".equals(key)
             || "editorTools".equals(key) || "depth".equals(key) || "playerArt".equals(key)) return true;
         if ("pinFace".equals(key)) return prefs.getBoolean("keys", false);
         if ("player".equals(key)) return prefs.getBoolean("lockStack", false);
@@ -227,8 +229,19 @@ public final class CompatPanel {
 
     public static void populate(Context ctx, LinearLayout parent, Miuix.Palette p, State st,
                                 SharedPreferences prefs,
+                                String updateTag, Runnable onUpdate,
                                 Runnable onRecheck, Runnable onRestartHome, Runnable onRestartSysUi,
                                 Runnable onRequestNotif, Runnable onRequestCal) {
+        if (updateTag != null && !updateTag.isEmpty()) {
+            Miuix.Card upd = new Miuix.Card(ctx, p);
+            upd.addRow(Miuix.actionRow(ctx, p, "Update available",
+                "HyperMorph " + updateTag + " is ready on GitHub Releases",
+                "View", p.accent, false, v -> onUpdate.run()));
+            LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            ulp.bottomMargin = Miuix.dp(ctx, 12);
+            parent.addView(upd, ulp);
+        }
         Boolean hasJava = launcherHasJava(ctx, st.homePkg);
         boolean flutterLauncher = Boolean.FALSE.equals(hasJava);
 

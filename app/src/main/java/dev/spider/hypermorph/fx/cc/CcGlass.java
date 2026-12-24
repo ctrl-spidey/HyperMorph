@@ -245,6 +245,7 @@ public final class CcGlass {
                     // es nuestra: para esas, el original sin preparar nada.
                     @Override
                     protected boolean skip(Object self) {
+                        if (!Tune.ccOn && !VolumeFx.enabled) return true;
                         if (lightCC && !VolumeFx.enabled) return true;
                         java.lang.ref.WeakReference<View> r = ccRoot;
                         return !(r != null && r.get() == self) && SKINS.get((View) self) == null;
@@ -304,6 +305,7 @@ public final class CcGlass {
 
     // ---------------------------------------------------------------- piezas por el desenfoque MIUI
     private static void onBlend(View v, ArrayList<?> list) {
+        if (!Tune.ccOn && SKINS.get(v) == null) return;
         try {
             if (v.getParent() != null && !ours(v)) return;     // sin padre aún: se decide al colocarse
             if (v instanceof TextView) {                       // sin cristal (el lápiz): como mucho, contorno
@@ -420,6 +422,7 @@ public final class CcGlass {
     }
 
     private static void off(View v) {
+        if (!Tune.ccOn && SKINS.get(v) == null) return;
         Skin s = SKINS.get(v);
         if (s != null && !s.strong) s.setOn(false);
     }
@@ -586,6 +589,7 @@ public final class CcGlass {
         final Runnable walk = new Runnable() {
             @Override
             public void run() {
+                if (!Tune.ccOn) return;
                 try {
                     walkInto(root, 0);
                 } catch (Throwable t) {
@@ -597,6 +601,7 @@ public final class CcGlass {
         final ViewTreeObserver.OnGlobalLayoutListener onLayout = new ViewTreeObserver.OnGlobalLayoutListener() {
             @Override
             public void onGlobalLayout() {
+                if (!Tune.ccOn) return;
                 root.removeCallbacks(walk);
                 root.postDelayed(walk, 120);
             }
@@ -1403,7 +1408,7 @@ public final class CcGlass {
                 Bitmap small0 = null;
                 try {
                     Tune.load(ctx);
-                    Bitmap shot = gamePaused ? null : lastShot;
+                    Bitmap shot = (!Tune.ccOn || gamePaused) ? null : lastShot;
                     if (shot != null) {
                         GlassShader.Shrunk r = GlassShader.shrinkBlurFast(shot, 1f / lastFrame, sampleDp() * lastDensity,
                                 (lastVolLook ? VolumeFx.GLASS_BLUR_DP : Tune.ccBlur) * lastDensity);

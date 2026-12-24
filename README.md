@@ -33,17 +33,22 @@ Built-in **GitHub Releases auto-updater** automatically checks for newer version
 - **18 Colour Swatches** with separate hours/minutes colours and outline styles
 - **10 AGSL Wallpaper Effects** — including `Vignette`, `Mono` (with depth color-pop), `Warm Film`, `Cool Dusk`, and `Horizon`
 - **48 Built-in HyperOS Wallpapers** — browsable by category with auto-detected depth cutouts (`_MASK`) and live preview
+- **17 Live Lock Screen Widgets** — real next DeskClock alarm, weather, battery, calendar, steps, network, storage & more with zero extra permissions
 - **Interactive 5-Tab Customizer Sheet** (`Clock`, `Font`, `Wallpaper`, `Widgets`, `More`) right inside the HyperOS lock screen editor with undo/redo, live sliders, draggable widgets, signature text, and 8 quick-action shortcuts
 
+### Home & Icons
+- **3rd-Party Icon Pack Picker** — runtime loader with `appfilter.xml`, dynamic calendar icons, adaptive `DST_OUT`/`DST_IN` unthemed masking, and cached `ConstantState` drawables
+- **Dark App Icons Engine** — automatic adaptive & legacy icon darkening with live Clock/Calendar toggle
+
 ### Recents & Workbench
-- **OriginOS 7 Workbench** layout for tablet Recents with scrollable side strip, peek deck, spine fan, smooth morphing, and orientation-aware cards
+- **OriginOS 7 Workbench** layout for tablet Recents with scrollable side strip, peek deck, spine fan, smooth `3D → 2D` dismiss morphing, and orientation-aware cards
 
 ### Control Centre & Notifications
-- Refined Control Centre layouts, glass styling, and opening wave motion
-- Grouped notification stacks, shade motion, banners, and refined volume bar styling
+- Refined Control Centre layouts, glass styling, native Original fallback with fast-exits, opening wave motion, and **Restart System UI** shortcut
+- Grouped notification stacks, shade motion, smooth spring floating banners, and refined volume bar styling
 
 ### Miuix Tablet App & Diagnostics
-- Adaptive **master-detail split-pane** layout with automatic light/dark theming
+- Adaptive **master-detail split-pane** layout with automatic light/dark theming and Miuix DayNight dialogs
 - Instant global search across all settings
 - **Compatibility screen** with live scope status (`System UI`, `System Launcher`, `Lock Screen Editor`), OS notes, and one-tap **Copy report** for bug reports
 - **In-app Update Checker** — checks `ctrl-spidey/HyperMorph` GitHub Releases and shows changelogs + direct APK download
@@ -105,7 +110,7 @@ Built-in **GitHub Releases auto-updater** automatically checks for newer version
 
 ## Updating & Releases
 
-HyperMorph checks [`ctrl-spidey/HyperMorph`](https://github.com/ctrl-spidey/HyperMorph/releases/latest) automatically on launch (throttled to every 6 hours) and manually via **Diagnostics & Tools → Check for updates**.
+HyperMorph checks [`ctrl-spidey/HyperMorph`](https://github.com/ctrl-spidey/HyperMorph/releases/latest) automatically on launch/resume (throttled to every 30 minutes) and manually via **Diagnostics & Tools → Check for updates**.
 
 Every release published on GitHub with a newer version tag (e.g. `v0.31.3-alpha` or `v0.32.0`) and release notes triggers the in-app update dialog with the changelog and APK download link.
 

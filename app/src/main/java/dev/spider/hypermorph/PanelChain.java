@@ -191,7 +191,7 @@ public final class PanelChain {
             XposedBridge.hookMethod(m, new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
-                    if (CC.rootRef == null || CC.rootRef.get() != param.thisObject) return;
+                    if (!Tune.coloros || CC.rootRef == null || CC.rootRef.get() != param.thisObject) return;
                     try {
                         android.view.MotionEvent e = (android.view.MotionEvent) param.args[0];
                         int a = e.getActionMasked();

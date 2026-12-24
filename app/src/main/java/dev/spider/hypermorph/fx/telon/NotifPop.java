@@ -99,10 +99,19 @@ public final class NotifPop {
         Log.i("notificaciones iOS 27: instaladas" + (os4 ? " (HyperOS 4)" : ""));
     }
 
+    /** Clears held post-exit states for all rows (e.g. when pulling down the notification shade). */
+    public static void clearAll() {
+        for (java.util.Map.Entry<View, Pop> e : new java.util.ArrayList<>(pops.entrySet())) {
+            View v = e.getKey();
+            Pop p = e.getValue();
+            if (v != null && p != null && p.exited) p.release(v);
+        }
+    }
+
     /** La fila se está animando ahora (para el cristal de la emergente). */
     public static boolean animating(View row) {
         Pop p = pops.get(row);
-        return p != null && p.running;
+        return p != null && (p.running || p.exited);
     }
 
     /** La matriz de animación que lleva ahora la fila, o null (para que el cristal la siga). */
@@ -143,8 +152,8 @@ public final class NotifPop {
     private static final class Pop implements Choreographer.FrameCallback {
         final WeakReference<View> view;
         final Matrix m = new Matrix();
-        boolean in, running;
-        long lastNs, startNs;
+        boolean in, running, exited;
+        long lastNs, startNs, exitDoneMs;
         // Escala, x e y (en fracciones del ancho/alto de la fila) y sus velocidades.
         float s = 1f, sv, x, xv, y, yv;
         // Anchura aparte, con un muelle más suelto: al llegar se estira hacia la derecha y vuelve.
@@ -152,7 +161,7 @@ public final class NotifPop {
         /** Anchura máxima: el borde derecho no pasa del de la pantalla (menos un margen). */
         float qMax = 1.2f;
         // Al salir: de dónde parte el arco.
-        float s0, x0, y0;
+        float s0, x0, y0, exitStartTy;
         float lastBlur = -1f;
 
         Pop(View v) {
@@ -160,7 +169,12 @@ public final class NotifPop {
         }
 
         void begin(boolean entering) {
+            // Guard against duplicate disappear interpolator queries restarting the exit animation
+            // (which made the banner dip back down and replay a second splash).
+            if (!entering && !in && (running || exited)) return;
             in = entering;
+            exited = false;
+            exitDoneMs = 0L;
             if (entering) {
                 s = 0.14f;                       // pastilla pequeña junto a la hora
                 q = 0.14f;
@@ -198,9 +212,23 @@ public final class NotifPop {
             View v = view.get();
             if (v == null) {
                 running = false;
+                exited = false;
                 return;
             }
             try {
+                if (exited) {
+                    long elapsedMs = android.os.SystemClock.uptimeMillis() - exitDoneMs;
+                    boolean offscreen = !v.isAttachedToWindow()
+                            || v.getVisibility() != View.VISIBLE
+                            || v.getAlpha() <= 0.01f
+                            || v.getTranslationY() < exitStartTy - Math.max(40f, v.getHeight() * 0.4f);
+                    if (offscreen || elapsedMs >= 900L) {
+                        release(v);
+                        return;
+                    }
+                    Choreographer.getInstance().postFrameCallback(this);
+                    return;
+                }
                 if (startNs == 0) startNs = now;
                 float dt = lastNs == 0 ? 1f / 60f : Math.min(1f / 30f, (now - lastNs) / 1e9f);
                 lastNs = now;
@@ -213,15 +241,20 @@ public final class NotifPop {
                     return;
                 }
                 boolean done = in ? stepIn(dt) : stepOut((now - startNs) / 1e9f);
-                if (done || !v.isAttachedToWindow()) {
-                    finish(v);
+                if (!v.isAttachedToWindow()) {
+                    release(v);
+                    return;
+                }
+                if (done) {
+                    if (in) finish(v);
+                    else holdHidden(v);
                     return;
                 }
                 apply(v);
                 Choreographer.getInstance().postFrameCallback(this);
             } catch (Throwable t) {
                 Log.e("notificaciones iOS 27: fotograma", t);
-                finish(v);
+                release(v);
             }
         }
 
@@ -278,8 +311,29 @@ public final class NotifPop {
             }
         }
 
-        void finish(View v) {
+        /** Keep row scaled to 0 after exit until HyperOS finishes hiding/moving it (prevents full-size flash). */
+        void holdHidden(View v) {
             running = false;
+            exited = true;
+            exitDoneMs = android.os.SystemClock.uptimeMillis();
+            exitStartTy = v.getTranslationY();
+            s = q = 0f;
+            sv = qv = xv = yv = 0f;
+            m.setScale(0f, 0f);
+            v.setAnimationMatrix(m);
+            dev.spider.hypermorph.fx.cc.NotifGlass.moved(v);
+            if (Build.VERSION.SDK_INT >= 31 && lastBlur > 0f) v.setRenderEffect(null);
+            lastBlur = -1f;
+            Choreographer.getInstance().postFrameCallback(this);
+        }
+
+        void release(View v) {
+            boolean wasActive = running || exited;
+            running = false;
+            exited = false;
+            exitDoneMs = 0L;
+            exitStartTy = 0f;
+            if (wasActive) Choreographer.getInstance().removeFrameCallback(this);
             s = q = 1f;
             x = y = 0f;
             sv = qv = xv = yv = 0f;
@@ -287,6 +341,10 @@ public final class NotifPop {
             dev.spider.hypermorph.fx.cc.NotifGlass.moved(v);
             if (Build.VERSION.SDK_INT >= 31 && lastBlur > 0f) v.setRenderEffect(null);
             lastBlur = -1f;
+        }
+
+        void finish(View v) {
+            release(v);
         }
     }
 

@@ -38,7 +38,7 @@ final class Shade {
         XposedHelpers.findAndHookMethod(layout,"setIsExpanded",boolean.class,new XC_MethodHook(){
             protected void beforeHookedMethod(MethodHookParam h)throws Throwable{
                 boolean showing=(Boolean)h.args[0];
-                if(showing && !expanded.getBoolean(h.thisObject))opened=SystemClock.uptimeMillis();
+                if(showing && !expanded.getBoolean(h.thisObject)){opened=SystemClock.uptimeMillis();dev.spider.hypermorph.fx.telon.NotifPop.clearAll();}
                 if(!showing){active=false;opened=0;arrivals.clear();exits.clear();resizes.clear();previousHeight.clear();swipes.clear();rebounds.clear();}
             }
         });

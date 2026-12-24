@@ -217,6 +217,30 @@ public class MainHook {
                 Log.e("no se pudo instalar el cristal en iconos (¿otra versión del launcher?)", t);
             }
         }
+        String iconPack = TuneStore.current.get("icehome_icon_pack");
+        boolean hasPack = iconPack != null && !iconPack.trim().isEmpty();
+        boolean darkIcons = "1".equals(TuneStore.current.get("icehome_dark_icons_on"));
+        boolean darkLive = "1".equals(TuneStore.current.get("icehome_dark_icons_live"));
+        if (hasPack) {
+            fxTotal++;
+            try {
+                boolean mask = !"0".equals(TuneStore.current.get("icehome_icon_pack_mask"));
+                IconPack.install(c, cl, iconPack.trim(), darkIcons, darkLive, mask);
+                fxOk++;
+            } catch (Throwable t) {
+                fxFailed.append(fxFailed.length() > 0 ? ", " : "").append("iconPack");
+                Log.e("Icon pack failed", t);
+            }
+        } else if (darkIcons) {
+            fxTotal++;
+            try {
+                DarkIcons.install(c, cl, darkLive);
+                fxOk++;
+            } catch (Throwable t) {
+                fxFailed.append(fxFailed.length() > 0 ? ", " : "").append("darkIcons");
+                Log.e("Dark icons failed", t);
+            }
+        }
         if (Tune.on(c, "icehome_dock_glass_on")) {
             fxTotal++;
             try {

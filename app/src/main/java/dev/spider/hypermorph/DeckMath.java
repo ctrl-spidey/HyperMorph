@@ -187,11 +187,17 @@ final class DeckMath {
         return t * t * (3f - 2f * t);
     }
 
-    /** Weighted OriginOS-style deceleration: crisp launch, silky friction settle. */
+    /** C2-continuous quintic ease for silky 3D curve → 2D flat transitions with zero velocity cliff. */
     static float exchangeEase(float t) {
         t = clamp01(t);
-        float inv = 1f - t;
-        return 1f - inv * inv * inv * inv;
+        return t * t * t * (t * (t * 6f - 15f) + 10f);
+    }
+
+    /** Normalized [0, 1] progress along an animated LTRB property transition. */
+    static float morphProgress(float start, float end, float cur) {
+        float span = end - start;
+        if (Math.abs(span) < 1e-3f) return 1f;
+        return clamp01((cur - start) / span);
     }
 
     static float fraction(boolean top, boolean wide) {

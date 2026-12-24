@@ -13,8 +13,8 @@ android {
         applicationId 'dev.spider.hypermorph'
         minSdk 33
         targetSdk 35
-        versionCode 77
-        versionName '0.31.4-alpha'
+        versionCode 89
+        versionName '0.33.3-alpha'
     }
     signingConfigs {
         if (ksPropsFile.exists()) {

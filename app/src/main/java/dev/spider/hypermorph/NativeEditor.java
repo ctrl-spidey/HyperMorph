@@ -22,14 +22,12 @@ final class NativeEditor {
     static final class Preview extends View {
         final GlassDial dial=new GlassDial();
         final Bundle b;
-        final String[] values={"","0","","Off","—","—","—"};
+        final String[] values=LockWidgets.empty();
         Bitmap bg;
         Preview(Activity a,Bundle b){
             super(a);this.b=b;
             values[1]=""+Math.max(0,a.getSystemService(BatteryManager.class).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY));
-            values[2]=new java.text.SimpleDateFormat("EEE d",java.util.Locale.getDefault()).format(new java.util.Date());
-            AlarmManager.AlarmClockInfo alarm=a.getSystemService(AlarmManager.class).getNextAlarmClock();
-            if(alarm!=null)values[3]=android.text.format.DateFormat.getTimeFormat(a).format(new java.util.Date(alarm.getTriggerTime()));
+            LockWidgets.refresh(a,values);
         }
         final Paint outline=new Paint(3);
         final RectF frame=new RectF(),rail=new RectF();
@@ -67,7 +65,7 @@ final class NativeEditor {
         private final Runnable tick=new Runnable(){
             public void run(){
                 if(!isAttachedToWindow())return;
-                values[2]=new java.text.SimpleDateFormat("EEE d",java.util.Locale.getDefault()).format(new java.util.Date());
+                LockWidgets.refresh(getContext(),values);
                 invalidate();postDelayed(this,60030-System.currentTimeMillis()%60000);
             }
         };

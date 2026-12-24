@@ -240,7 +240,7 @@ public class Main extends Activity {
 
         selectCategory(selectedCat, false);
         updateStatusChrome();
-        detailContent.postDelayed(() -> Updater.check(this, false), 1500);
+        detailContent.postDelayed(() -> Updater.check(this, false, this::onUpdateStatusChanged), 1500);
     }
 
     @Override
@@ -255,6 +255,12 @@ public class Main extends Activity {
     protected void onResume() {
         super.onResume();
         if (prefs.getLong("dialEdit", 0) != editVersion) recreate();
+        Updater.check(this, false, this::onUpdateStatusChanged);
+    }
+
+    private void onUpdateStatusChanged() {
+        updateStatusChrome();
+        if (selectedCat == CAT_COMPAT || selectedCat == CAT_TOOLS) renderCategory(selectedCat, false);
     }
 
     @Override
@@ -586,6 +592,19 @@ public class Main extends Activity {
             cb.setBackground(Miuix.round(this, (dotColor & 0x00FFFFFF) | 0x22000000, 100));
             cb.setVisibility(View.VISIBLE);
         }
+
+        TextView ub = catBadges[CAT_TOOLS];
+        if (ub != null) {
+            String updateTag = Updater.cachedUpdateTag(this);
+            if (updateTag != null) {
+                ub.setText("Update");
+                ub.setTextColor(pal.accent);
+                ub.setBackground(Miuix.round(this, (pal.accent & 0x00FFFFFF) | 0x22000000, 100));
+                ub.setVisibility(View.VISIBLE);
+            } else {
+                ub.setVisibility(View.GONE);
+            }
+        }
     }
 
     private void selectCategory(int cat, boolean openDetailPane) {
@@ -615,6 +634,8 @@ public class Main extends Activity {
 
         switch (cat) {
             case CAT_COMPAT -> CompatPanel.populate(this, detailContent, pal, compat, prefs,
+                Updater.cachedUpdateTag(this),
+                () -> Updater.check(this, true, this::onUpdateStatusChanged),
                 this::recheckScopes, this::restartHome, this::restartSysUi,
                 () -> requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, TEST_PERMISSION),
                 () -> requestPermissions(new String[]{android.Manifest.permission.READ_CALENDAR}, CAL_PERMISSION));
@@ -836,7 +857,7 @@ public class Main extends Activity {
                     }
                 }
                 dial.draw(c, getContext(), w, h, b, lockPreviewWall, 0, h,
-                    new String[]{"", "82", "Sat 17", "07:30", "24°", "65%", "10:30"}, true);
+                    LockWidgets.SAMPLES, true);
                 c.restoreToCount(save);
             }
         };
@@ -1015,7 +1036,7 @@ public class Main extends Activity {
                     s.putInt("tint", 1);
                     s.putInt("immersiveSize", 100);
                     d.draw(c, getContext(), getWidth(), getHeight(), s, null, 0, getHeight(),
-                        new String[]{"", "80", "", "", "—", "", ""}, false);
+                        LockWidgets.MINI, false);
                 }
             };
             mini.setBackground(Miuix.round(this, pal.dark ? 0xFF282A30 : 0xFF232732, 13));
@@ -1316,13 +1337,10 @@ public class Main extends Activity {
 
     private void pickShortcutDialog(String title, String key) {
         int cur = Math.max(0, Math.min(QuickActions.names.length - 1, prefs.getInt(key, 0)));
-        new AlertDialog.Builder(this)
-            .setTitle(title)
-            .setSingleChoiceItems(QuickActions.names, cur, (d, which) -> {
-                d.dismiss();
-                putLockInt(key, which);
-                renderCategory(CAT_LOCK, false);
-            }).show();
+        Miuix.singleChoice(this, pal, title, QuickActions.names, cur, which -> {
+            putLockInt(key, which);
+            renderCategory(CAT_LOCK, false);
+        });
     }
 
     private void buildRecents(LinearLayout root) {
@@ -1399,6 +1417,23 @@ public class Main extends Activity {
         motion.addRow(anchor("icehome_drawer_on", toggleRow("App drawer entrance", null, "icehome_drawer_on", false)));
         root.addView(motion);
 
+        root.addView(Miuix.sectionHeader(this, pal, "Icons"));
+        Miuix.Card icons = new Miuix.Card(this, pal);
+        String packPkg = prefs.getString("iconPack", "");
+        String packLabel = iconPackDisplayLabel(packPkg);
+        icons.addRow(anchor("iconPack", Miuix.actionRow(this, pal, "Icon pack",
+            packPkg.isEmpty() ? "Use any installed ADW, Nova or Lawnchair icon pack" : packPkg,
+            packLabel, pal.accent, false, v -> showIconPackPicker())));
+        icons.addRow(anchor("iconPackMask", toggleRow("Mask unthemed apps",
+            "Use the pack's plate and mask for missing icons (when Dark app icons is off)", "iconPackMask", false)));
+        icons.addRow(anchor("darkIcons", toggleRow("Dark app icons",
+            "Dark obsidian plates that keep brand logo colours intact (also styles missing pack icons)", "darkIcons", false)));
+        icons.addRow(anchor("darkIconsLive", toggleRow("Theme live icons",
+            "Also apply dark styling to live Clock, Calendar and Weather icons", "darkIconsLive", false)));
+        root.addView(icons);
+        root.addView(Miuix.footnote(this, pal,
+            "Restart launcher after changing icon options to rebuild the icon cache. Third-party packs load directly from the installed app."));
+
         root.addView(Miuix.sectionHeader(this, pal, "Glass surfaces"));
         Miuix.Card glass = new Miuix.Card(this, pal);
         glass.addRow(anchor("icehome_dock_glass_on", toggleRow("Glass dock", null, "icehome_dock_glass_on", false)));
@@ -1467,10 +1502,11 @@ public class Main extends Activity {
         Miuix.Card about = new Miuix.Card(this, pal);
         about.addRow(Miuix.infoRow(this, pal, "Version", CompatPanel.selfVersion(this), "Alpha", pal.accent));
         about.addRow(Miuix.actionRow(this, pal, "Check for updates",
-            "Checks GitHub Releases for newer builds and changelogs", "GitHub", pal.accent, true,
-            v -> Updater.check(this, true)));
+            Updater.hasUpdate(this) ? "New release " + Updater.cachedUpdateTag(this) + " available" : "Checks GitHub Releases for newer builds and changelogs",
+            Updater.hasUpdate(this) ? "Update" : "GitHub", pal.accent, false,
+            v -> Updater.check(this, true, this::onUpdateStatusChanged)));
         about.addRow(Miuix.actionRow(this, pal, "GitHub repository",
-            Updater.REPO, null, pal.textSecondary, true,
+            Updater.REPO, null, pal.textSecondary, false,
             v -> Updater.openUrl(this, Updater.RELEASES_URL)));
         about.addRow(Miuix.infoRow(this, pal, "Scope", "System UI · System Launcher · Lock Screen Editor", null, pal.accent));
         about.addRow(Miuix.infoRow(this, pal, "Attribution", "Glass and motion adapted from HyperSpring (olilio3) · Apache 2.0", null, pal.textSecondary));
@@ -1531,34 +1567,23 @@ public class Main extends Activity {
     }
 
     private View slotRow(int index) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(Miuix.dp(this, 54));
-        row.setPadding(Miuix.dp(this, 18), Miuix.dp(this, 6), Miuix.dp(this, 14), Miuix.dp(this, 6));
-
-        TextView tv = Miuix.text(this, index < 0 ? "Position" : "Slot " + (index + 1), 15, pal.textPrimary, true);
-        tv.setMinWidth(Miuix.dp(this, 82));
-        row.addView(tv);
-
-        Spinner picker = new Spinner(this);
         String[] choices = index < 0 ? GlassDial.LAYOUTS : GlassDial.CHOICES;
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, choices);
-        picker.setAdapter(adapter);
         String key = index < 0 ? "placement" : "slot" + index;
-        picker.setSelection(prefs.getInt(key, index < 0 ? 2 : GlassDial.DEFAULT[index]));
-        picker.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            public void onNothingSelected(AdapterView<?> v) {}
-            public void onItemSelected(AdapterView<?> v, View child, int pos, long id) {
-                if (pos == prefs.getInt(key, index < 0 ? 2 : GlassDial.DEFAULT[index])) return;
+        int def = index < 0 ? 2 : GlassDial.DEFAULT[index];
+        int current = Math.max(0, Math.min(choices.length - 1, prefs.getInt(key, def)));
+        String title = index < 0 ? "Position" : "Slot " + (index + 1);
+        View row = Miuix.actionRow(this, pal, title, null, choices[current], pal.accent, false, v -> {
+            int cur = Math.max(0, Math.min(choices.length - 1, prefs.getInt(key, def)));
+            Miuix.singleChoice(this, pal, title, choices, cur, pos -> {
+                if (pos == prefs.getInt(key, def)) return;
                 prefs.edit().putInt(key, pos).apply();
                 if (clockPreview != null) clockPreview.invalidate();
                 refreshSystemUi();
-                if (pos == 6 && checkSelfPermission(android.Manifest.permission.READ_CALENDAR) != 0)
+                renderCategory(CAT_LOCK, false);
+                if (index >= 0 && pos == 6 && checkSelfPermission(android.Manifest.permission.READ_CALENDAR) != 0)
                     requestPermissions(new String[]{android.Manifest.permission.READ_CALENDAR}, CAL_PERMISSION);
-            }
+            });
         });
-        row.addView(picker, new LinearLayout.LayoutParams(0, Miuix.dp(this, 44), 1f));
         return anchor(key, row);
     }
 
@@ -1697,6 +1722,10 @@ public class Main extends Activity {
         addIdx(CAT_LAUNCHER, "Maximum Genie resolution", "quality sharpness", "genieQuality", false, false, 60, "%");
         addIdx(CAT_LAUNCHER, "Folder spring", "open close morph", "icehome_folder_morph_on", true, false, 0, "");
         addIdx(CAT_LAUNCHER, "Glass dock", "tablet bar blur", "icehome_dock_glass_on", true, false, 0, "");
+        addIdx(CAT_LAUNCHER, "Icon pack", "3rd party third party theme hyperdark adw nova lawnchair", "iconPack", false, false, 0, "");
+        addIdx(CAT_LAUNCHER, "Mask unthemed apps", "iconback iconmask missing pack icons", "iconPackMask", true, false, 0, "");
+        addIdx(CAT_LAUNCHER, "Dark app icons", "force dark theme plates logos", "darkIcons", true, false, 0, "");
+        addIdx(CAT_LAUNCHER, "Theme live icons", "clock calendar weather animated dark", "darkIconsLive", true, false, 0, "");
         addIdx(CAT_LAUNCHER, "Glass icons", "shortcut highlight rim", "icehome_icon_glass_on", true, false, 0, "");
         addIdx(CAT_LAUNCHER, "Glass folders", "translucent folder", "icehome_folder_glass_on", true, false, 0, "");
         addIdx(CAT_LAUNCHER, "Icon press feedback", "sink bounce tap", "icehome_press_on", true, false, 0, "");
@@ -1760,6 +1789,116 @@ public class Main extends Activity {
     }
 
     // ─── Shared Helpers (preserved from prior releases) ───────────────────────
+
+    private String iconPackDisplayLabel(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return "Default";
+        try {
+            PackageManager pm = getPackageManager();
+            CharSequence cs = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0));
+            return cs == null ? pkg : cs.toString();
+        } catch (Throwable ignored) {
+            return pkg;
+        }
+    }
+
+    private void showIconPackPicker() {
+        List<dev.spider.hypermorph.fx.IconPack.PackEntry> packs = dev.spider.hypermorph.fx.IconPack.findInstalled(this);
+        String current = prefs.getString("iconPack", "");
+
+        android.app.Dialog dialog = new android.app.Dialog(this);
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        android.view.Window w = dialog.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
+            w.setDimAmount(pal.dark ? 0.56f : 0.36f);
+        }
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(Miuix.roundStroke(this, pal.surface, pal.divider, 0.8f, 26));
+        card.setPadding(Miuix.dp(this, 20), Miuix.dp(this, 20), Miuix.dp(this, 20), Miuix.dp(this, 16));
+
+        TextView title = Miuix.text(this, "Icon pack", 19, pal.textPrimary, true);
+        title.setPadding(Miuix.dp(this, 4), 0, Miuix.dp(this, 4), Miuix.dp(this, 4));
+        card.addView(title);
+        TextView sub = Miuix.text(this,
+            packs.isEmpty() ? "No icon packs installed yet" : packs.size() + " installed pack" + (packs.size() == 1 ? "" : "s") + " found",
+            12.5f, pal.textSecondary, false);
+        sub.setPadding(Miuix.dp(this, 4), 0, Miuix.dp(this, 4), Miuix.dp(this, 12));
+        card.addView(sub);
+
+        ScrollView sc = new ScrollView(this);
+        sc.setVerticalScrollBarEnabled(false);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setBackground(Miuix.round(this, pal.surfaceAlt, 16));
+        list.setClipToOutline(true);
+
+        addIconPackRow(list, dialog, "", "System default", "Stock HyperOS or Dark app icons", null, current.isEmpty());
+        for (dev.spider.hypermorph.fx.IconPack.PackEntry entry : packs) {
+            View line = new View(this);
+            line.setBackgroundColor(pal.divider);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, Math.max(1, Miuix.dp(this, 0.6f)));
+            dlp.leftMargin = Miuix.dp(this, 16);
+            dlp.rightMargin = Miuix.dp(this, 16);
+            list.addView(line, dlp);
+            addIconPackRow(list, dialog, entry.pkg, entry.label, entry.pkg, entry.icon, entry.pkg.equals(current));
+        }
+        sc.addView(list);
+        int maxH = Math.min(Miuix.dp(this, 360), Math.round(getResources().getDisplayMetrics().heightPixels * 0.50f));
+        card.addView(sc, new LinearLayout.LayoutParams(-1, packs.size() > 5 ? maxH : ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView cancel = Miuix.button(this, pal, "Cancel", pal.surfaceAlt, pal.textPrimary, v -> dialog.dismiss());
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
+        clp.topMargin = Miuix.dp(this, 14);
+        card.addView(cancel, clp);
+
+        dialog.setContentView(card);
+        dialog.show();
+        if (w != null) {
+            int screenW = getResources().getDisplayMetrics().widthPixels;
+            w.setLayout(Math.min(Miuix.dp(this, 420), screenW - Miuix.dp(this, 40)), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+    }
+
+    private void addIconPackRow(LinearLayout list, android.app.Dialog dialog, String pkg, String label,
+                                String subtitle, android.graphics.drawable.Drawable icon, boolean selected) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(Miuix.dp(this, 58));
+        row.setPadding(Miuix.dp(this, 14), Miuix.dp(this, 10), Miuix.dp(this, 16), Miuix.dp(this, 10));
+        row.setBackground(Miuix.ripple(this, selected ? pal.surfaceSelected : 0, pal.ripple, 0));
+
+        ImageView iv = new ImageView(this);
+        if (icon != null) iv.setImageDrawable(icon);
+        else {
+            iv.setBackground(Miuix.round(this, pal.surface, 10));
+            iv.setPadding(Miuix.dp(this, 8), Miuix.dp(this, 8), Miuix.dp(this, 8), Miuix.dp(this, 8));
+            iv.setImageResource(R.drawable.icon);
+        }
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(Miuix.dp(this, 36), Miuix.dp(this, 36));
+        ilp.rightMargin = Miuix.dp(this, 12);
+        row.addView(iv, ilp);
+
+        LinearLayout text = new LinearLayout(this);
+        text.setOrientation(LinearLayout.VERTICAL);
+        text.addView(Miuix.text(this, label, 15, selected ? pal.accent : pal.textPrimary, true));
+        TextView tvSub = Miuix.text(this, subtitle, 12, pal.textSecondary, false);
+        tvSub.setSingleLine(true);
+        text.addView(tvSub);
+        row.addView(text, new LinearLayout.LayoutParams(0, -2, 1f));
+        if (selected) row.addView(Miuix.text(this, "✓", 15, pal.accent, true));
+
+        row.setClickable(true);
+        row.setOnClickListener(v -> {
+            dialog.dismiss();
+            if (pkg.equals(prefs.getString("iconPack", ""))) return;
+            prefs.edit().putString("iconPack", pkg).apply();
+            renderCategory(CAT_LAUNCHER, false);
+        });
+        list.addView(row);
+    }
 
     private void pickApps(boolean privacy) {
         String key = privacy ? "privateTasks" : "games";

@@ -51,7 +51,7 @@ final class ClockLayer extends Drawable implements ViewTreeObserver.OnPreDrawLis
         if(host!=null)host.postInvalidateOnAnimation();
     }
     private long tick=-1;
-    private final String[] data={"","0","","Off","—","—","—"};
+    private final String[] data=LockWidgets.empty();
     ClockLayer(Hook hook,Context app,Handler worker){
         this.hook=hook;this.app=app;this.worker=worker;
         tilt=new TiltController(app,backdrop);
@@ -79,7 +79,11 @@ final class ClockLayer extends Drawable implements ViewTreeObserver.OnPreDrawLis
                     asleep=true;motionStart=0;pressed=0;swallow=false;
                     tilt.stop();entry.discardDisplayList();room.reset();
                 }
-                if(Intent.ACTION_BATTERY_CHANGED.equals(action))data[1]=""+Math.max(0,i.getIntExtra("level",0)*100/Math.max(1,i.getIntExtra("scale",100)));
+                if(Intent.ACTION_BATTERY_CHANGED.equals(action)){
+                    data[1]=""+Math.max(0,i.getIntExtra("level",0)*100/Math.max(1,i.getIntExtra("scale",100)));
+                    int tempTenths=i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE,Integer.MIN_VALUE);
+                    if(tempTenths!=Integer.MIN_VALUE)data[13]=Math.round(tempTenths/10f)+"°C";
+                }
                 if(action.endsWith("BATTERY_LEVEL_CHANGED")){
                     int level=i.getIntExtra("android.bluetooth.device.extra.BATTERY_LEVEL",-1);
                     data[5]=level>=0?level+"%":"—";
@@ -90,6 +94,13 @@ final class ClockLayer extends Drawable implements ViewTreeObserver.OnPreDrawLis
                 if(host!=null && host.isShown())invalidateSelf();
             }
         },f,Context.RECEIVER_EXPORTED);
+        // Xiaomi updates real DeskClock alarm in Settings.Global independently of AlarmManager.getNextAlarmClock().
+        try{
+            app.getContentResolver().registerContentObserver(android.provider.Settings.Global.getUriFor("next_alarm_clock_long"),
+                false,new android.database.ContentObserver(main){
+                    public void onChange(boolean self){data[3]=LockWidgets.nextAlarm(app);tick=-1;invalidateSelf();}
+                });
+        }catch(RuntimeException ignored){}
         // Xiaomi may update video metadata after ACTION_WALLPAPER_CHANGED.
         try{
             app.getContentResolver().registerContentObserver(android.provider.Settings.Secure.getUriFor(LiveWallpaper.SETTING),
@@ -279,9 +290,7 @@ final class ClockLayer extends Drawable implements ViewTreeObserver.OnPreDrawLis
             long minute=System.currentTimeMillis()/60000;
             if(tick!=minute){
                 tick=minute;
-                data[2]=new java.text.SimpleDateFormat("EEE d",Locale.getDefault()).format(new Date());
-                AlarmManager.AlarmClockInfo alarm=app.getSystemService(AlarmManager.class).getNextAlarmClock();
-                data[3]=alarm==null?"Off":android.text.format.DateFormat.getTimeFormat(app).format(new Date(alarm.getTriggerTime()));
+                LockWidgets.refresh(app,data);
                 refreshWeather();
                 if(b.getBoolean("eventEnabled"))worker.post(()->{
                     try{

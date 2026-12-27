@@ -1368,41 +1368,25 @@ public class Main extends Activity {
     }
 
     private void buildLauncher(LinearLayout root) {
-        // Pending notice banner for large folders & widget stacks.
-        Miuix.Card pendingBanner = new Miuix.Card(this, pal);
-        LinearLayout pb = new LinearLayout(this);
-        pb.setOrientation(LinearLayout.VERTICAL);
-        pb.setPadding(Miuix.dp(this, 18), Miuix.dp(this, 14), Miuix.dp(this, 18), Miuix.dp(this, 14));
-        pb.setBackgroundColor(pal.warnSoft);
-        LinearLayout pbTop = new LinearLayout(this);
-        pbTop.setOrientation(LinearLayout.HORIZONTAL);
-        pbTop.setGravity(Gravity.CENTER_VERTICAL);
-        pbTop.addView(Miuix.text(this, "Large folders & widget stacks", 14.5f, pal.textPrimary, true),
-            new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        pbTop.addView(Miuix.statusPill(this, "Pending", pal.warn, (pal.warn & 0x00FFFFFF) | 0x26000000));
-        pb.addView(pbTop);
-        TextView pbSub = Miuix.text(this,
-            "Not operational yet — temporarily disabled while tablet grid support is being completed.",
-            12.5f, pal.textSecondary, false);
-        pbSub.setLineSpacing(Miuix.dpf(this, 1.5f), 1f);
-        LinearLayout.LayoutParams pbSubLp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        pbSubLp.topMargin = Miuix.dp(this, 4);
-        pb.addView(pbSub, pbSubLp);
-        pendingBanner.addRow(pb, false);
-        root.addView(pendingBanner);
-
-        LinearLayout spacer = new LinearLayout(this);
-        spacer.setPadding(0, Miuix.dp(this, 10), 0, 0);
+        root.addView(Miuix.sectionHeader(this, pal, "Freestyle folders & widget stacks"));
         Miuix.Card editor = new Miuix.Card(this, pal);
-        editor.addRow(anchor("icehome_resize_on", disabledPendingRow(
-            "Resizable folders", "Resize folders to Compact, 2×2 or 3×3 inside the editor")));
-        editor.addRow(anchor("icehome_widgets_on", disabledPendingRow(
-            "Widget stacks", "Stack compatible widgets vertically inside one slot")));
-        editor.addRow(disabledPendingRow(
-            "Edit folders and stacks", "Interactive launcher grid editor (unavailable while pending)"));
-        spacer.addView(editor, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(spacer);
+        editor.addRow(anchor("icehome_resize_on", toggleRow(
+            "Resizable folders", "Drag corner handle for Compact, 1×1, 2×1, 1×2, 2×2, 3×2, 4×2 or 3×3", "icehome_resize_on", false)));
+        editor.addRow(anchor("icehome_widgets_on", toggleRow(
+            "Widget stacks", "Drag same-size widgets together or tap + to stack; swipe vertically to flip", "icehome_widgets_on", false)));
+        editor.addRow(Miuix.actionRow(this, pal,
+            "Edit folders and stacks", "Shows corner resize handles & stack buttons on the Home screen",
+            "Edit", pal.accent, false, v -> {
+                if (!enabled("icehome_resize_on") && !enabled("icehome_widgets_on")) {
+                    android.widget.Toast.makeText(this, "Enable Resizable folders or Widget stacks first", android.widget.Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                sendBroadcast(new Intent("dev.spider.hypermorph.EDIT_GRID").setPackage("com.miui.home"));
+                startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            }));
+        root.addView(editor);
+        root.addView(Miuix.footnote(this, pal,
+            "Handles also appear automatically in Xiaomi Home edit mode. Restart launcher after toggling."));
 
         root.addView(Miuix.sectionHeader(this, pal, "Transitions & refresh rate"));
         Miuix.Card motion = new Miuix.Card(this, pal);
@@ -1530,14 +1514,6 @@ public class Main extends Activity {
     }
 
     // ─── Row Helpers ──────────────────────────────────────────────────────────
-
-    private View disabledPendingRow(String title, String summary) {
-        View row = Miuix.infoRow(this, pal, title, summary, "Pending", pal.warn);
-        row.setAlpha(0.48f);
-        row.setEnabled(false);
-        row.setClickable(false);
-        return row;
-    }
 
     private View anchor(String key, View view) {
         rowAnchors.put(key, view);
@@ -1761,10 +1737,7 @@ public class Main extends Activity {
             hits++;
             String badge = null;
             int badgeTone = pal.textSecondary;
-            if ("icehome_resize_on".equals(item.prefKey) || "icehome_widgets_on".equals(item.prefKey)) {
-                badge = "Pending";
-                badgeTone = pal.warn;
-            } else if (item.isToggle) {
+            if (item.isToggle) {
                 boolean on = item.isNumeric ? prefs.getInt(item.prefKey, Studio.def(item.prefKey)) != 0 : enabled(item.prefKey);
                 badge = on ? "On" : "Off";
                 badgeTone = on ? pal.accent : pal.textTertiary;

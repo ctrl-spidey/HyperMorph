@@ -306,6 +306,32 @@ public final class Hook implements IXposedHookLoadPackage {
                         if(clockLayer!=null)clockLayer.exit();
                     }
                 });
+                Class<?> sbs=XposedHelpers.findClassIfExists("com.android.systemui.statusbar.StatusBarStateControllerImpl",loader);
+                if(sbs!=null){
+                    XposedBridge.hookAllMethods(sbs,"setIsDozing",new XC_MethodHook(){
+                        protected void afterHookedMethod(MethodHookParam h){
+                            if(clockLayer!=null && h.args.length>0 && h.args[0] instanceof Boolean b)clockLayer.setDozing(b);
+                        }
+                    });
+                    XposedBridge.hookAllMethods(sbs,"setDozeAmountInternal",new XC_MethodHook(){
+                        protected void afterHookedMethod(MethodHookParam h){
+                            if(clockLayer!=null && h.args.length>0 && h.args[0] instanceof Float f)clockLayer.setDozeAmount(f);
+                        }
+                    });
+                }
+                Class<?> dozeSvc=XposedHelpers.findClassIfExists("com.android.keyguard.doze.MiuiDozeService",loader);
+                if(dozeSvc!=null){
+                    XposedBridge.hookAllMethods(dozeSvc,"onDreamingStarted",new XC_MethodHook(){
+                        protected void afterHookedMethod(MethodHookParam h){
+                            if(clockLayer!=null)clockLayer.setDreaming(true);
+                        }
+                    });
+                    XposedBridge.hookAllMethods(dozeSvc,"onDreamingStopped",new XC_MethodHook(){
+                        protected void afterHookedMethod(MethodHookParam h){
+                            if(clockLayer!=null)clockLayer.setDreaming(false);
+                        }
+                    });
+                }
             }catch(Throwable ignored){}
             try{gaming.install(loader);}catch(Throwable t){Tune.error("Game detection",t);}
             if(bootstrap!=null)for(XC_MethodHook.Unhook hook:bootstrap)hook.unhook();

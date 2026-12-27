@@ -59,7 +59,7 @@ final class DepthBackdrop extends Drawable {
         return id==0?null:root.findViewById(id);
     }
     void clear(){
-        if(mounted)layer.getOverlay().remove(this);
+        if(mounted && layer!=null)layer.getOverlay().remove(this);
         mounted=false;image=null;mask=null;if(effects!=null){effects=null;filter.clear();}
     }
     boolean needsImage(){

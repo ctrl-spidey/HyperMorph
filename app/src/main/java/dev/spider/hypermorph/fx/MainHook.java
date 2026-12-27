@@ -80,7 +80,7 @@ public class MainHook {
                             .putExtra("failed",fxFailed.toString())
                             .putExtra("engine",engineName())
                             .putExtra("launcherPkg",launcherPkg)
-                            .putExtra("recentDeck","1".equals(TuneStore.current.get("recentDeck"))));
+                            .putExtra("recentDeck",dev.spider.hypermorph.RecentDeck.installed));
                     }
                 },new android.content.IntentFilter("dev.spider.hypermorph.PING_HOME"),
                     "dev.spider.hypermorph.CONFIGURE",null,android.content.Context.RECEIVER_EXPORTED);
@@ -161,7 +161,12 @@ public class MainHook {
             dev.spider.hypermorph.RecentDeck.install(cl,"1".equals(TuneStore.current.get("recentDeck")),
                 "1".equals(TuneStore.current.get("deckTop")),
                 Exclude.parse(TuneStore.current.get("privateTasks")));
-        }catch(Throwable t){android.util.Log.w("HyperMorph.Recents","Using standard launcher",t);}
+        }catch(Throwable t){
+            String msg=t.getClass().getSimpleName()+(t.getMessage()==null?"":": "+t.getMessage());
+            dev.spider.hypermorph.RecentDeck.lastError=msg;
+            fxFailed.append(fxFailed.length()>0?", ":"").append("recentDeck(").append(msg).append(")");
+            android.util.Log.w("HyperMorph.Recents","Using standard launcher",t);
+        }
         if (Tune.on(c, "icehome_curtain_on")) {
             fxTotal++;
             try {

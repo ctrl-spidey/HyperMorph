@@ -306,7 +306,6 @@ public final class RecentDeck {
     private static Field fFlingDownX, fFlingDownScrollP, fScrollerAlgo;
     private static Field fThumbTask, fBitmapShader, fTaskIcon, fTaskKey, fKeyId;
     private static Field fInfoRot, fInfoPivotX, fInfoPivotY, fInfoWRot, fInfoHRot, fInfoScale, fInfoWScaled, fInfoHScaled;
-    private static Field fRecentsView, fTaskStackView;
     private static Field fThStack, fThTasks, fThCurTransforms, fThFinalTransforms, fThTmpTransform;
     private static Method mKeyPkg, mHeaderHeight, mScrollPGap, mGetStackScroll, mAnimateScroll;
     private static Method mDeltaPForX, mXForDeltaP, mIsTouchInView, mGetTask, mSplitSelect, mRelayout, mIsImmediate, mIsIgnoredTask;
@@ -511,6 +510,7 @@ public final class RecentDeck {
                 Boolean.TRUE.equals(mSplitSelect.invoke(parent))) {
                 return false;
             }
+            if (mGetTask == null || mScrollPGap == null || mGetStackScroll == null || mAnimateScroll == null) return false;
             Object task = mGetTask.invoke(card);
             Object key = fTaskKey.get(task);
             int index = ((SparseIntArray) fTaskIndexMap.get(algorithm)).get(fKeyId.getInt(key), -1);
@@ -578,7 +578,12 @@ public final class RecentDeck {
         return icon;
     }
 
+    public static volatile boolean installed;
+    public static volatile String lastError = "";
+
     public static void install(ClassLoader cl, boolean deck, boolean defaultTop, Set<String> privacy) {
+        installed = false;
+        lastError = "";
         liveTop = defaultTop;
         topBlend = defaultTop ? 1f : 0f;
 
@@ -593,23 +598,40 @@ public final class RecentDeck {
             hook(taskModel, "isBlurThumbnail", p -> {
                 if (!Boolean.TRUE.equals(p.getResult()) && selected(p.thisObject, privacy)) p.setResult(true);
             });
-            Class<?> thumbnail = type(cl, "views.TaskViewThumbnail");
-            hook(thumbnail, "bindToTask", p -> preview((View) p.thisObject, selected(p.args[0], privacy)));
-            hook(thumbnail, "unbindFromTask", p -> preview((View) p.thisObject, false));
+            Class<?> thumbnail = findClassIfExists(BASE + "views.TaskViewThumbnail", cl);
+            if (thumbnail != null) {
+                hook(thumbnail, "bindToTask", p -> preview((View) p.thisObject, selected(p.args[0], privacy)));
+                hook(thumbnail, "unbindFromTask", p -> preview((View) p.thisObject, false));
+            }
         }
         if (!deck) return;
 
         Class<?> horizontal = type(cl, "views.TaskStackViewsAlgorithmHorizontal");
         Class<?> base = type(cl, "views.TaskStackLayoutAlgorithm");
-        Class<?> scroller = type(cl, "views.TaskStackViewHorizontalScroller");
-        Class<?> config = type(cl, "layoutConfig.PadHorizontalScrollConfig");
-        Class<?> style = type(cl, "TaskStackViewLayoutStyleHorizontal");
+        Class<?> scroller = findClassIfExists(BASE + "views.TaskStackViewHorizontalScroller", cl);
+        Class<?> padConfig = findClassIfExists(BASE + "layoutConfig.PadHorizontalScrollConfig", cl);
+        Class<?> phoneConfig = findClassIfExists(BASE + "layoutConfig.PhoneHorizontalScrollConfig", cl);
+        Class<?> layoutStyle = findClassIfExists(BASE + "TaskStackViewLayoutStyle", cl);
+        Class<?> style = findClassIfExists(BASE + "TaskStackViewLayoutStyleHorizontal", cl);
         Class<?> transform = type(cl, "views.TaskViewTransform");
         Class<?> taskView = type(cl, "views.TaskView");
         Class<?> stackView = type(cl, "views.TaskStackView");
-        Class<?> recentsView = type(cl, "views.RecentsView");
-        Class<?> recentsContainer = type(cl, "views.RecentsContainer");
-        Class<?> thumb = type(cl, "views.TaskViewThumbnail");
+        Class<?> recentsView = findClassIfExists(BASE + "views.RecentsView", cl);
+        Class<?> recentsContainer = findClassIfExists(BASE + "views.RecentsContainer", cl);
+        Class<?> thumb = findClassIfExists(BASE + "views.TaskViewThumbnail", cl);
+
+        // Phone ROMs default to Vertical Recents (style=0). Force Horizontal (style=1) so Workbench activates out of the box.
+        if (layoutStyle != null) {
+            try {
+                XposedBridge.hookAllMethods(layoutStyle, "create", new XC_MethodHook() {
+                    protected void beforeHookedMethod(MethodHookParam p) {
+                        if (p.args.length >= 1 && p.args[0] instanceof Integer v && v != 1) p.args[0] = 1;
+                    }
+                });
+            } catch (Throwable t) {
+                Log.w(TAG, "Layout style override unavailable", t);
+            }
+        }
 
         fRect = reqField(transform, "rect");
         fVisible = reqField(transform, "visible");
@@ -628,18 +650,33 @@ public final class RecentDeck {
         fDeleteAllAnim = reqField(stackView, "mDeleteAllTasksAnimating");
         fStackScroller = reqField(stackView, "mStackScroller");
 
-        fFlingDownX = reqField(scroller, "mFlingDownX");
-        fFlingDownScrollP = reqField(scroller, "mFlingDownScrollP");
-        fScrollerAlgo = reqField(scroller, "mLayoutAlgorithm");
+        if (scroller != null) {
+            try {
+                fFlingDownX = reqField(scroller, "mFlingDownX");
+                fFlingDownScrollP = reqField(scroller, "mFlingDownScrollP");
+                fScrollerAlgo = reqField(scroller, "mLayoutAlgorithm");
+                mGetStackScroll = optMethod(scroller, "getStackScroll");
+                mAnimateScroll = optMethod(scroller, "animateScroll", float.class, int.class, Runnable.class);
+            } catch (Throwable t) {
+                fFlingDownX = fFlingDownScrollP = fScrollerAlgo = null;
+                Log.w(TAG, "Horizontal scroller fields unavailable", t);
+            }
+        }
 
-        fRecentsView = reqField(recentsContainer, "mRecentsView");
-        fTaskStackView = reqField(recentsView, "mTaskStackView");
-
-        fThumbTask = reqField(thumb, "mTask");
-        fBitmapShader = reqField(thumb, "mBitmapShader");
+        boolean thumbReady = false;
+        if (thumb != null) {
+            try {
+                fThumbTask = reqField(thumb, "mTask");
+                fBitmapShader = reqField(thumb, "mBitmapShader");
+                mHeaderHeight = optMethod(thumb, "getTaskViewHeaderHeight");
+                thumbReady = true;
+            } catch (Throwable t) {
+                Log.w(TAG, "Thumbnail badge fields unavailable", t);
+            }
+        }
 
         // Keep landscape snapshots upright inside portrait cards (and vice versa).
-        try {
+        if (thumb != null) try {
             Class<?> drawInfo = type(cl, "views.TaskViewThumbnail$BitmapShaderDrawInfo");
             fInfoRot = reqField(drawInfo, "mRotateDegree");
             fInfoPivotX = reqField(drawInfo, "mPivotX");
@@ -682,22 +719,27 @@ public final class RecentDeck {
             Log.w(TAG, "Upright snapshot hook unavailable", t);
         }
 
-        Class<?> touchHandler = type(cl, "views.TaskStackViewTouchHandler");
-        fThStack = reqField(touchHandler, "mTaskStackView");
-        fThTasks = reqField(touchHandler, "mCurrentTasks");
-        fThCurTransforms = reqField(touchHandler, "mCurrentTaskTransforms");
-        fThFinalTransforms = reqField(touchHandler, "mFinalTaskTransforms");
-        fThTmpTransform = reqField(touchHandler, "mTmpTransform");
+        Class<?> touchHandler = findClassIfExists(BASE + "views.TaskStackViewTouchHandler", cl);
+        boolean touchMorphReady = false;
+        if (touchHandler != null) {
+            try {
+                fThStack = reqField(touchHandler, "mTaskStackView");
+                fThTasks = reqField(touchHandler, "mCurrentTasks");
+                fThCurTransforms = reqField(touchHandler, "mCurrentTaskTransforms");
+                fThFinalTransforms = reqField(touchHandler, "mFinalTaskTransforms");
+                fThTmpTransform = reqField(touchHandler, "mTmpTransform");
+                touchMorphReady = true;
+            } catch (Throwable t) {
+                Log.w(TAG, "Dismiss morph fields unavailable", t);
+            }
+        }
 
-        mHeaderHeight = optMethod(thumb, "getTaskViewHeaderHeight");
         mScrollPGap = optMethod(base, "getScrollPGap");
-        mGetStackScroll = optMethod(scroller, "getStackScroll");
-        mAnimateScroll = optMethod(scroller, "animateScroll", float.class, int.class, Runnable.class);
         mDeltaPForX = optMethod(base, "getDeltaPForX", float.class, float.class);
         mXForDeltaP = optMethod(base, "getXForDeltaP", float.class, float.class);
         mIsTouchInView = optMethod(stackView, "isTouchPointInView", float.class, float.class, taskView);
         mGetTask = optMethod(taskView, "getTask");
-        mSplitSelect = optMethod(recentsView, "isInSplitSelectState");
+        mSplitSelect = recentsView != null ? optMethod(recentsView, "isInSplitSelectState") : null;
         mIsIgnoredTask = optMethod(stackView, "isIgnoredTask", taskModel);
         try {
             Class<?> animProps;
@@ -726,7 +768,12 @@ public final class RecentDeck {
         // Remember default setting on install; live toggle pill attaches lazily from Rail
         // (guaranteed to run regardless of whether RecentsContainer overrides onAttachedToWindow).
 
-        hook(config, "getCustomNum", p -> p.setResult(1));
+        if (padConfig != null) {
+            try { hook(padConfig, "getCustomNum", p -> p.setResult(1)); } catch (Throwable ignored) {}
+        }
+        if (phoneConfig != null) {
+            try { hook(phoneConfig, "getCustomNum", p -> p.setResult(1)); } catch (Throwable ignored) {}
+        }
 
         hook(base, "initTaskViewRect", p -> {
             Object a = p.thisObject;
@@ -744,6 +791,7 @@ public final class RecentDeck {
         });
 
         hook(horizontal, "calculateMinScrollP", p -> {
+            if (mScrollPGap == null) return;
             int n = fNumTasks.getInt(p.thisObject);
             float step = (float) mScrollPGap.invoke(p.thisObject);
             if (step > 0 && Float.isFinite(step)) p.setResult(-Math.max(0, n - 1) * step);
@@ -941,26 +989,32 @@ public final class RecentDeck {
             if (!seen) { seen = true; Log.i(TAG, "Origin Workbench active, tasks=" + count); }
         });
 
-        hook(scroller, "getNearestMotionlessScrollP", p -> {
-            Object a = fScrollerAlgo.get(p.thisObject);
-            if (horizontal.isInstance(a)) {
-                p.setResult(DeckMath.snap((float) p.args[0], (float) mScrollPGap.invoke(a), fNumTasks.getInt(a)));
-            }
-        });
-
-        XposedBridge.hookAllMethods(scroller, "adjustEndScrollPix", new XC_MethodHook() {
-            protected void beforeHookedMethod(MethodHookParam p) {
-                try {
+        if (scroller != null && fScrollerAlgo != null) {
+            try {
+                hook(scroller, "getNearestMotionlessScrollP", p -> {
                     Object a = fScrollerAlgo.get(p.thisObject);
-                    if (!horizontal.isInstance(a) || mDeltaPForX == null || mXForDeltaP == null) return;
-                    float down = fFlingDownX.getFloat(p.thisObject);
-                    float start = fFlingDownScrollP.getFloat(p.thisObject);
-                    float end = start + (float) mDeltaPForX.invoke(a, down, p.args[0]);
-                    float snap = DeckMath.snap(end, (float) mScrollPGap.invoke(a), fNumTasks.getInt(a));
-                    p.setResult(down + (float) (int) mXForDeltaP.invoke(a, start, snap));
-                } catch (Throwable ignored) {}
+                    if (horizontal.isInstance(a) && mScrollPGap != null) {
+                        p.setResult(DeckMath.snap((float) p.args[0], (float) mScrollPGap.invoke(a), fNumTasks.getInt(a)));
+                    }
+                });
+
+                XposedBridge.hookAllMethods(scroller, "adjustEndScrollPix", new XC_MethodHook() {
+                    protected void beforeHookedMethod(MethodHookParam p) {
+                        try {
+                            Object a = fScrollerAlgo.get(p.thisObject);
+                            if (!horizontal.isInstance(a) || mDeltaPForX == null || mXForDeltaP == null || mScrollPGap == null) return;
+                            float down = fFlingDownX.getFloat(p.thisObject);
+                            float start = fFlingDownScrollP.getFloat(p.thisObject);
+                            float end = start + (float) mDeltaPForX.invoke(a, down, p.args[0]);
+                            float snap = DeckMath.snap(end, (float) mScrollPGap.invoke(a), fNumTasks.getInt(a));
+                            p.setResult(down + (float) (int) mXForDeltaP.invoke(a, start, snap));
+                        } catch (Throwable ignored) {}
+                    }
+                });
+            } catch (Throwable t) {
+                Log.w(TAG, "Scroller snap hooks unavailable", t);
             }
-        });
+        }
 
         hook(horizontal, "getDefaultCenterTaskViewIndex", p -> p.setResult(0));
 
@@ -1030,7 +1084,7 @@ public final class RecentDeck {
                     if (rawPill == null && active) {
                         FrameLayout found = null;
                         for (ViewParent vp = stack.getParent(); vp != null; vp = vp.getParent()) {
-                            if (recentsContainer.isInstance(vp) && vp instanceof FrameLayout fl) {
+                            if (recentsContainer != null && recentsContainer.isInstance(vp) && vp instanceof FrameLayout fl) {
                                 found = fl;
                                 break;
                             }
@@ -1184,7 +1238,7 @@ public final class RecentDeck {
             }
         });
 
-        XposedBridge.hookAllMethods(touchHandler, "updateTaskViewTransforms", new XC_MethodHook() {
+        if (touchMorphReady) XposedBridge.hookAllMethods(touchHandler, "updateTaskViewTransforms", new XC_MethodHook() {
             protected void beforeHookedMethod(MethodHookParam p) {
                 try {
                     activeScratchTransform = fThTmpTransform.get(p.thisObject);
@@ -1259,55 +1313,68 @@ public final class RecentDeck {
             }
         });
 
-        hook(touchHandler, "findViewAtPoint", p -> {
-            if (!(p.getResult() instanceof View hit) || !(hit.getParent() instanceof ViewGroup stack)) return;
-            if (fIsShowingMenu.getBoolean(stack) || !horizontal.isInstance(fLayoutAlgo.get(stack))) return;
-            View front = hit;
-            float bestZ = front.getZ();
-            int count = stack.getChildCount();
-            for (int i = 0; i < count; i++) {
-                View v = stack.getChildAt(i);
-                if (v.getVisibility() != View.VISIBLE || v.getAlpha() < .1f || !taskView.isInstance(v)) continue;
-                float vz = v.getZ();
-                if (vz <= bestZ) continue;
-                if (mIsTouchInView != null && Boolean.TRUE.equals(mIsTouchInView.invoke(stack, p.args[0], p.args[1], v))) {
-                    front = v;
-                    bestZ = vz;
+        if (touchHandler != null) try {
+            hook(touchHandler, "findViewAtPoint", p -> {
+                if (!(p.getResult() instanceof View hit) || !(hit.getParent() instanceof ViewGroup stack)) return;
+                if (fIsShowingMenu.getBoolean(stack) || !horizontal.isInstance(fLayoutAlgo.get(stack))) return;
+                View front = hit;
+                float bestZ = front.getZ();
+                int count = stack.getChildCount();
+                for (int i = 0; i < count; i++) {
+                    View v = stack.getChildAt(i);
+                    if (v.getVisibility() != View.VISIBLE || v.getAlpha() < .1f || !taskView.isInstance(v)) continue;
+                    float vz = v.getZ();
+                    if (vz <= bestZ) continue;
+                    if (mIsTouchInView != null && Boolean.TRUE.equals(mIsTouchInView.invoke(stack, p.args[0], p.args[1], v))) {
+                        front = v;
+                        bestZ = vz;
+                    }
                 }
-            }
-            if (front != hit) p.setResult(front);
-        });
+                if (front != hit) p.setResult(front);
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "findViewAtPoint hook unavailable", t);
+        }
 
-        hook(type(cl, "views.TaskViewHeader"), "bindToTask", p -> {
-            View v = (View) p.thisObject;
-            for (View parent = v; parent != null; parent = parent.getParent() instanceof View pv ? pv : null) {
-                if (taskView.isInstance(parent)) {
-                    parent.setTag(HEADER_TAG, v);
-                    watch.accept(parent);
-                    break;
+        Class<?> header = findClassIfExists(BASE + "views.TaskViewHeader", cl);
+        if (header != null) try {
+            hook(header, "bindToTask", p -> {
+                View v = (View) p.thisObject;
+                for (View parent = v; parent != null; parent = parent.getParent() instanceof View pv ? pv : null) {
+                    if (taskView.isInstance(parent)) {
+                        parent.setTag(HEADER_TAG, v);
+                        watch.accept(parent);
+                        break;
+                    }
                 }
-            }
-        });
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "Header hook unavailable", t);
+        }
 
-        XposedBridge.hookAllMethods(style, "dismissTaskViewAnim", new XC_MethodHook() {
-            protected void beforeHookedMethod(MethodHookParam p) { cascade = 0; }
-            protected void afterHookedMethod(MethodHookParam p) { cascade = -1; }
-        });
+        if (style != null) try {
+            XposedBridge.hookAllMethods(style, "dismissTaskViewAnim", new XC_MethodHook() {
+                protected void beforeHookedMethod(MethodHookParam p) { cascade = 0; }
+                protected void afterHookedMethod(MethodHookParam p) { cascade = -1; }
+            });
 
-        hook(style, "createScaleDismissAnimation", p -> {
-            if (cascade < 0 || !ValueAnimator.areAnimatorsEnabled() || !(p.getResult() instanceof Animator anim)) return;
-            long delay = Math.min(DeckMath.delay(cascade++), anim.getDuration() / 3);
-            anim.setStartDelay(anim.getStartDelay() + delay);
-            anim.setDuration(anim.getDuration() - delay);
-        });
+            hook(style, "createScaleDismissAnimation", p -> {
+                if (cascade < 0 || !ValueAnimator.areAnimatorsEnabled() || !(p.getResult() instanceof Animator anim)) return;
+                long delay = Math.min(DeckMath.delay(cascade++), anim.getDuration() / 3);
+                anim.setStartDelay(anim.getStartDelay() + delay);
+                anim.setDuration(anim.getDuration() - delay);
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "Cascade dismiss hook unavailable", t);
+        }
 
-        hook(thumb, "unbindFromTask", p -> {
+        if (thumbReady) hook(thumb, "unbindFromTask", p -> {
             View v = (View) p.thisObject;
             v.setTag(ICON_TAG, null);
             v.setTag(BADGE_TAG, null);
         });
 
-        hook(thumb, "onDraw", p -> {
+        if (thumbReady) hook(thumb, "onDraw", p -> {
             View v = (View) p.thisObject;
             if (!(p.args[0] instanceof Canvas canvas)) return;
             int vw = v.getWidth(), vh = v.getHeight();
@@ -1391,6 +1458,7 @@ public final class RecentDeck {
             }
         });
 
-        Log.i(TAG, "Installed OriginOS 7 Workbench hooks (0.31.7)");
+        installed = true;
+        Log.i(TAG, "Installed OriginOS 7 Workbench hooks (0.33.6)");
     }
 }

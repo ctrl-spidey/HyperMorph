@@ -177,7 +177,10 @@ public final class CompatPanel {
           .append(" · hasJava=").append(hasJava == null ? "?" : hasJava).append('\n');
         if (st.homeSeen && !st.homeFailed.isEmpty()) sb.append("Failed launcher hooks: ").append(st.homeFailed).append('\n');
         sb.append("Engine: ").append(st.homeEngine).append('\n');
-        sb.append("Workbench Recents: ").append(st.homeSeen ? (st.homeRecentDeck ? "Active" : "Off") : "Waiting").append('\n');
+        boolean deckPref = prefs.getBoolean("recentDeck", false);
+        sb.append("Workbench Recents: ").append(st.homeSeen
+            ? (st.homeRecentDeck ? "Active" : deckPref ? "Unsupported" : "Off")
+            : "Waiting").append('\n');
 
         sb.append("\n[Packages]\n");
         for (String[] row : TARGET_PKGS) {
@@ -344,11 +347,14 @@ public final class CompatPanel {
             scopes.addRow(Miuix.infoRow(ctx, p, "Failed launcher hooks", st.homeFailed, "Issue", p.warn));
         }
 
+        boolean deckPref = prefs.getBoolean("recentDeck", false);
         scopes.addRow(Miuix.infoRow(ctx, p, "Workbench Recents",
             flutterLauncher ? "Unavailable on Flutter launcher"
-                : st.homeSeen ? (st.homeRecentDeck ? "Horizontal Recents hook enabled" : "Disabled in settings") : "com.miui.home",
-            flutterLauncher ? "Off" : !st.homeSeen ? "Waiting" : st.homeRecentDeck ? "Active" : "Off",
-            flutterLauncher ? p.danger : !st.homeSeen ? p.textSecondary : st.homeRecentDeck ? p.ok : p.textSecondary));
+                : st.homeSeen ? (st.homeRecentDeck ? "Horizontal Recents hook active"
+                    : deckPref ? "Unavailable on this launcher (tablet Recents only)" : "Disabled in settings")
+                : "com.miui.home",
+            flutterLauncher ? "Off" : !st.homeSeen ? "Waiting" : st.homeRecentDeck ? "Active" : deckPref ? "Unsupported" : "Off",
+            flutterLauncher ? p.danger : !st.homeSeen ? p.textSecondary : st.homeRecentDeck ? p.ok : deckPref ? p.warn : p.textSecondary));
 
         String aodVer = pkgVersion(ctx, "com.miui.aod");
         scopes.addRow(Miuix.infoRow(ctx, p, "Lock Screen Editor",

@@ -29,6 +29,7 @@ public final class CompatPanel {
         public boolean sysuiFailed;
         public boolean stackReady;
         public boolean motionReady;
+        public String ambientStatus, playerStatus;
         public String sysuiText = "Waiting for System UI";
 
         public boolean homeSeen;
@@ -170,6 +171,8 @@ public final class CompatPanel {
         sb.append("System UI: ").append(st.sysuiSeen ? (st.sysuiBlocked || st.sysuiFailed ? "Paused" : "Active") : "Waiting")
           .append(" (lock=").append(st.stackReady).append(", shade=").append(st.motionReady)
           .append(", blocked=").append(st.sysuiBlocked).append(", failed=").append(st.sysuiFailed).append(")\n");
+        if (st.ambientStatus != null) sb.append("Ambient display: ").append(st.ambientStatus).append('\n');
+        if (st.playerStatus != null) sb.append("Last media binding: ").append(st.playerStatus).append('\n');
         Boolean hasJava = launcherHasJava(ctx, st.homePkg);
         sb.append("Launcher (").append(st.homePkg).append("): ").append(st.homeSeen
             ? (st.homeSafeMode ? "Safe mode" : st.homeOk + "/" + st.homeTotal + " hooks")
@@ -351,7 +354,7 @@ public final class CompatPanel {
         scopes.addRow(Miuix.infoRow(ctx, p, "Workbench Recents",
             flutterLauncher ? "Unavailable on Flutter launcher"
                 : st.homeSeen ? (st.homeRecentDeck ? "Horizontal Recents hook active"
-                    : deckPref ? "Unavailable on this launcher (tablet Recents only)" : "Disabled in settings")
+                    : deckPref ? "Horizontal Recents unavailable on this launcher" : "Disabled in settings")
                 : "com.miui.home",
             flutterLauncher ? "Off" : !st.homeSeen ? "Waiting" : st.homeRecentDeck ? "Active" : deckPref ? "Unsupported" : "Off",
             flutterLauncher ? p.danger : !st.homeSeen ? p.textSecondary : st.homeRecentDeck ? p.ok : deckPref ? p.warn : p.textSecondary));
@@ -374,22 +377,23 @@ public final class CompatPanel {
         restartWrap.addView(Miuix.button(ctx, p, "Restart System UI", p.surface, p.accent, v -> onRestartSysUi.run()), sLp);
         parent.addView(restartWrap);
 
-        // Supported tablets & HyperOS 2 / 3 / 4 notes
-        parent.addView(Miuix.sectionHeader(ctx, p, "Supported tablets & OS notes"));
+        parent.addView(Miuix.sectionHeader(ctx, p, "Device compatibility"));
         Miuix.Card matrix = new Miuix.Card(ctx, p);
         int major = hyperOsMajor();
-        matrix.addRow(Miuix.infoRow(ctx, p, "HyperOS 3 tablets",
-            "Fully tested on ruan (Redmi Pad Pro / POCO Pad 5G). Other Xiaomi, Redmi and POCO tablets on OS3 with Java com.miui.home (Pad 6, 6S Pro, 7, 7 Pro, Redmi Pad SE, POCO Pad) are expected to work.",
-            major == 3 ? "Current · Tested" : "Tested", p.ok));
+        boolean phone = ctx.getResources().getConfiguration().smallestScreenWidthDp < 600;
+        matrix.addRow(Miuix.infoRow(ctx, p, phone ? "HyperOS 3 phones" : "HyperOS 3 tablets",
+            phone ? "Xiaomi controls always-on display. Lock screen media depends on the System UI build."
+                  : "Tested on Redmi Pad Pro and POCO Pad 5G hardware (ruan).",
+            (major == 3 ? "Current · " : "") + (phone ? "Beta" : "Tested"), phone ? p.warn : p.ok));
         matrix.addRow(Miuix.infoRow(ctx, p, "HyperOS 2",
             "Untested. Core shade, banners and basic spring effects may work. Workbench Recents, Control Centre Studio layouts, Lock Screen Editor (com.miui.aod) and Themes 11.5.3.1 picker hooks may fail or differ.",
             major == 2 ? "Current · Partial" : "Partial", p.warn));
         matrix.addRow(Miuix.infoRow(ctx, p, "HyperOS 4",
-            "Flutter launcher (8.x, hasCode=false) blocks ALL launcher hooks: Workbench Recents, Bending recents, Resizable folders, Widget stacks, Genie transitions, Glass dock/icons/folders, Folder spring, Icon press, Shortcut menus and App drawer entrance. System UI & AOD hooks vary by build.",
+            "Flutter launcher (8.x, hasCode=false) blocks ALL launcher hooks: Workbench Recents, Bending recents, Resizable folders, Dark app icons, Genie transitions, Glass dock/icons/folders, Folder spring, Icon press, Shortcut menus and App drawer entrance. System UI & AOD hooks vary by build.",
             major == 4 ? "Current · Limited" : "Limited", p.danger));
         parent.addView(matrix);
         parent.addView(Miuix.footnote(ctx, p,
-            "Minimum requirement: Android 13 (API 33) with LSPosed. Phone builds and POCO Launcher lack tablet horizontal Recents and folder/widget-stack hooks. Include Copy report when filing issues."));
+            "Requires Android 13 or later and LSPosed. Recents and folders depend on the launcher build. Include Copy report when filing issues."));
 
         // Device & OS
         parent.addView(Miuix.sectionHeader(ctx, p, "Device environment"));

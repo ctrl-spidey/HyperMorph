@@ -161,14 +161,22 @@ public final class IconPack {
         return out;
     }
 
+    static void clearCache() {
+        synchronized (DRAWABLE_CACHE) { DRAWABLE_CACHE.clear(); }
+        synchronized (MASK_CACHE) { MASK_CACHE.clear(); }
+        synchronized (RES_CACHE) { RES_CACHE.clear(); }
+        synchronized (MASK_LOCK) {
+            scratchCanvas = null;
+            scratchFg = null;
+        }
+    }
+
     static void install(Context ctx, ClassLoader cl, String pkg,
                         boolean darkFallback, boolean darkLive, boolean useMask) {
         packPkg = pkg;
         fallbackDark = darkFallback;
         maskUnthemed = useMask;
-        synchronized (DRAWABLE_CACHE) { DRAWABLE_CACHE.clear(); }
-        synchronized (MASK_CACHE) { MASK_CACHE.clear(); }
-        synchronized (RES_CACHE) { RES_CACHE.clear(); }
+        clearCache();
         backBmps = null;
         maskBmp = null;
         uponBmp = null;
@@ -177,7 +185,7 @@ public final class IconPack {
         try {
             packRes = ctx.getPackageManager().getResourcesForApplication(pkg);
             filter = loadAppFilter(packRes, pkg);
-            if (maskUnthemed && filter != null) loadMaskAssets();
+            if (!fallbackDark && maskUnthemed && filter != null) loadMaskAssets();
         } catch (Throwable t) {
             android.util.Log.w(TAG, "Failed loading icon pack " + pkg, t);
             filter = null;
@@ -195,14 +203,11 @@ public final class IconPack {
                 if (Boolean.TRUE.equals(BUSY.get())) return;
                 BUSY.set(Boolean.TRUE);
                 try {
-                    String pName = null, cName = null;
-                    if (p.args.length > 0 && p.args[0] instanceof LauncherActivityInfo info && info.getComponentName() != null) {
-                        ComponentName cn = info.getComponentName();
-                        pName = cn.getPackageName();
-                        cName = cn.getClassName();
-                    }
+                    LauncherActivityInfo info = p.args.length > 0 && p.args[0] instanceof LauncherActivityInfo a ? a : null;
+                    ComponentName cn = info == null ? null : info.getComponentName();
                     Drawable stock = p.getResult() instanceof Drawable d ? d : null;
-                    Drawable out = resolveDrawable(ctx, pName, cName, stock);
+                    Drawable out = resolveDrawable(ctx, cn == null ? null : cn.getPackageName(),
+                        cn == null ? null : cn.getClassName(), stock, info);
                     if (out != null && out != stock) p.setResult(out);
                 } catch (Throwable t) {
                     if (!warned) { warned = true; android.util.Log.w(TAG, "getActivityIcon", t); }
@@ -220,7 +225,7 @@ public final class IconPack {
                 try {
                     String pName = p.args.length > 0 && p.args[0] instanceof String s ? s : null;
                     Drawable stock = p.getResult() instanceof Drawable d ? d : null;
-                    Drawable out = resolveDrawable(ctx, pName, null, stock);
+                    Drawable out = resolveDrawable(ctx, pName, null, stock, null);
                     if (out != null && out != stock) p.setResult(out);
                 } catch (Throwable t) {
                     if (!warned) { warned = true; android.util.Log.w(TAG, "getRawIcon", t); }
@@ -419,7 +424,7 @@ public final class IconPack {
         }
     }
 
-    private static Drawable resolveDrawable(Context ctx, String pkg, String cls, Drawable stock) {
+    private static Drawable resolveDrawable(Context ctx, String pkg, String cls, Drawable stock, LauncherActivityInfo info) {
         if (filter != null && packRes != null && pkg != null) {
             String resName = filter.resolve(pkg, cls, todayDayOfMonth());
             if (resName != null) {
@@ -430,7 +435,7 @@ public final class IconPack {
         if (stock == null) return null;
         String darkKey = cls != null ? (pkg + "/" + cls) : ("raw:" + pkg);
         if (fallbackDark) {
-            return DarkIcons.transform(ctx, darkKey, stock);
+            return DarkIcons.transform(ctx, info, darkKey, stock);
         }
         if (maskUnthemed && filter != null && (maskBmp != null || (backBmps != null && !backBmps.isEmpty()))) {
             return applyMask(ctx, darkKey, stock);
@@ -530,17 +535,14 @@ public final class IconPack {
                 }
                 Canvas c = new Canvas(result);
                 Bitmap back = (backBmps != null && !backBmps.isEmpty())
-                    ? backBmps.get(Math.abs(key.hashCode()) % backBmps.size()) : null;
+                    ? backBmps.get(Math.floorMod(key.hashCode(), backBmps.size())) : null;
                 if (back != null) c.drawBitmap(back, null, fullRect, drawPaint);
 
                 scratchFg.eraseColor(Color.TRANSPARENT);
                 float sc = filter == null ? 0.74f : filter.scale;
                 int scaled = Math.max(1, Math.round(s * sc));
                 int pad = (s - scaled) / 2;
-                Rect old = stock.copyBounds();
-                stock.setBounds(pad, pad, pad + scaled, pad + scaled);
-                stock.draw(scratchCanvas);
-                stock.setBounds(old);
+                DarkLayers.draw(stock, scratchCanvas, pad, pad + scaled);
 
                 if (maskBmp != null) {
                     if (maskPaint == null) {

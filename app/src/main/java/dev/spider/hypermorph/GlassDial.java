@@ -355,6 +355,14 @@ final class GlassDial {
         if(immersive && !b.getString("signature","").isEmpty())block+=32*dp;
         if(immersive)block+=Faces.extraBottomDp(b.getInt("layout"))*dp;
         float ratio=b.getBoolean("sample")?1:DialLayout.scale(block,limit-top,compact);
+        int visibleSlots=immersive && !b.getBoolean("sample") ? selectWidgets(b,data) : 0;
+        if(visibleSlots>0 && !wide && limit<h && b.getInt("rowY",-1)<0){
+            // Portrait widgets keep their physical size while digits shrink.
+            // Measure the lowest allowed row, then leave it clear of the actual glyphs.
+            widgets.place(w,h,limit,0,visibleSlots,b.getInt("rowSize",80),-1,1000);
+            float extra=Faces.extraBottomDp(layout)+(b.getString("signature","").isEmpty()?0:32);
+            ratio=Math.min(ratio,widgets.clockScale(top,bounds.bottom,extra*dp,12*dp));
+        }
         float dock=wide && sideSpace>0?LivingMotion.clamp(expanded*1.6f):0;
         float shift=0;
         if(dock>0){
@@ -507,7 +515,7 @@ final class GlassDial {
                     type(c,text,x,widgetAnchor+22*dp,17*dp,span);
                     widgetAnchor+=32*dp;
                 }
-                drawWidgets(c,b,data,w,h,limit,widgetAnchor);
+                drawWidgets(c,b,data,w,h,limit,widgetAnchor,visibleSlots);
             }
             return;
         }
@@ -550,7 +558,7 @@ final class GlassDial {
         c.restoreToCount(save);
     }
 
-    private void drawWidgets(Canvas c,Bundle b,String[] data,int w,int h,float limit,float bottom){
+    private int selectWidgets(Bundle b,String[] data){
         int count=0;
         for(int i=0;i<3;i++){
             int slot=b.getInt("slot"+i);
@@ -559,6 +567,9 @@ final class GlassDial {
                (data[slot]==null || data[slot].isEmpty() || "—".equals(data[slot])))continue;
             slots[count++]=i;
         }
+        return count;
+    }
+    private void drawWidgets(Canvas c,Bundle b,String[] data,int w,int h,float limit,float bottom,int count){
         if(count==0)return;
         boolean wide=w>h;
         String key=wide?"column":"row";

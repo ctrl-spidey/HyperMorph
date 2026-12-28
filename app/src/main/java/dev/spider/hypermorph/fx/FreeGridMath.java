@@ -5,7 +5,7 @@ package dev.spider.hypermorph.fx;
  * Zero Android framework dependencies so every invariant is host-JVM unit-testable.
  */
 final class FreeGridMath {
-    // Folder size ids (indices 0..7).
+    // Keep saved size ids stable.
     static final int SIZE_COMPACT = 0; // 1x1 visual 0.78x
     static final int SIZE_1X1 = 1;     // 1x1 stock
     static final int SIZE_2X1 = 2;     // 2x1 horizontal strip
@@ -14,22 +14,48 @@ final class FreeGridMath {
     static final int SIZE_3X2 = 5;     // 3x2 wide card
     static final int SIZE_4X2 = 6;     // 4x2 panoramic card
     static final int SIZE_3X3 = 7;     // 3x3 extra large square
-    static final int SIZE_COUNT = 8;
+    static final int SIZE_2X2_DENSE = 8;
+    static final int SIZE_4X2_DENSE = 9;
+    static final int SIZE_COUNT = 10;
+    static final int STACK_LIMIT = 10;
 
-    static final int[] SPAN_X = {1, 1, 2, 1, 2, 3, 4, 3};
-    static final int[] SPAN_Y = {1, 1, 1, 2, 2, 2, 2, 3};
-    static final int[] ICON_COLS = {1, 1, 2, 1, 2, 3, 4, 3};
-    static final int[] ICON_ROWS = {1, 1, 1, 2, 2, 2, 2, 3};
-    static final String[] LABELS = {
-        "Compact · 78%",
-        "Standard · 1×1",
-        "Wide · 2×1",
-        "Tall · 1×2",
-        "Large · 2×2",
-        "Banner · 3×2",
-        "Panorama · 4×2",
-        "Extra large · 3×3"
-    };
+    static final int[] SPAN_X = {1, 1, 2, 1, 2, 3, 4, 3, 2, 4};
+    static final int[] SPAN_Y = {1, 1, 1, 2, 2, 2, 2, 3, 2, 2};
+    static final int[] ICON_COLS = {1, 1, 3, 1, 2, 3, 5, 3, 3, 6};
+    static final int[] ICON_ROWS = {1, 1, 1, 3, 2, 2, 2, 3, 3, 3};
+    static final int[] PRESETS = {SIZE_1X1, SIZE_2X1, SIZE_1X2, SIZE_2X2,
+        SIZE_2X2_DENSE, SIZE_4X2, SIZE_4X2_DENSE};
+
+    static boolean dense(int size) {
+        return size == SIZE_2X2_DENSE || size == SIZE_4X2_DENSE;
+    }
+
+    static int snap(float x, float y, int current, boolean dense) {
+        int best = current;
+        float distance = hypot(x - spanX(current), y - spanY(current));
+        for (int size : PRESETS) {
+            if (spanX(size) >= 2 && spanY(size) == 2 && dense(size) != dense) continue;
+            float score = hypot(x - spanX(size), y - spanY(size)) + HYSTERESIS_CELLS;
+            if (score < distance) {
+                best = size;
+                distance = score;
+            }
+        }
+        return best;
+    }
+
+    static float friction(float delta, float range) {
+        if (range <= 0 || !Float.isFinite(range) || !Float.isFinite(delta)) return 0;
+        float t = Math.min(1f, Math.abs(delta) / range);
+        return Math.copySign(range * t * (1f - t + t*t/3f), delta);
+    }
+
+    static boolean overlaps(float x, float y, float w, float h, float left, float top, float tw, float th) {
+        if (w <= 0 || h <= 0 || tw <= 0 || th <= 0) return false;
+        float dx = Math.min(x + w, left + tw) - Math.max(x, left);
+        float dy = Math.min(y + h, top + th) - Math.max(y, top);
+        return dx > 0 && dy > 0 && dx * dy > 0.25f * tw * th;
+    }
 
     // HyperOS 4 folder morph constants (matched to CornerDraggableWrapper / FolderMorph).
     static final float FOLDER_RESPONSE = 0.40f;
@@ -41,7 +67,6 @@ final class FreeGridMath {
 
     // HyperOS 4 widget stack physics constants (matched to StackSwipe).
     static final float FOLLOW = 0.90f;
-    static final float RUBBER_K = 0.60f;
     static final float RADIUS_DP = 72f;
     static final float DRAG_SCALE = 0.96f;
     static final float COMMIT_FRACTION = 0.22f;
@@ -84,7 +109,7 @@ final class FreeGridMath {
     }
 
     static boolean isFreestyle(int size) {
-        return size >= SIZE_2X1 && size <= SIZE_3X3;
+        return size >= SIZE_2X1 && size < SIZE_COUNT;
     }
 
     /** True if a folder occupying (cellX, cellY) with target spans fits without colliding. */
@@ -139,7 +164,7 @@ final class FreeGridMath {
     /** Soft elastic stretch past the snapped target edge, capped to +/- PULL_CELLS. */
     static float rubberPull(float deltaCells) {
         if (!Float.isFinite(deltaCells)) return 0f;
-        return PULL_CELLS * (float) Math.tanh(deltaCells / (PULL_CELLS * 2.2f));
+        return friction(deltaCells, 3f * PULL_CELLS);
     }
 
     /**
@@ -217,15 +242,18 @@ final class FreeGridMath {
         return false;
     }
 
-    /** HyperOS 4 vertical drag translation with logarithmic rubber-band resistance beyond radiusPx. */
     static float rubberDrag(float dy, float radiusPx) {
         float scaled = dy * FOLLOW;
-        if (radiusPx <= 0f) return scaled;
-        float abs = Math.abs(scaled);
-        if (abs <= radiusPx) return scaled;
-        float excess = abs - radiusPx;
-        float damped = radiusPx + RUBBER_K * radiusPx * (float) Math.log1p(excess / Math.max(1f, RUBBER_K * radiusPx));
-        return scaled < 0f ? -damped : damped;
+        if (radiusPx <= 0f || Math.abs(scaled) <= radiusPx) return scaled;
+        return Math.copySign(radiusPx + friction(Math.abs(scaled) - radiusPx, 2f * radiusPx), scaled);
+    }
+
+    static boolean flip(float dx, float dy, float velocity, float width, float height, float density) {
+        float distance = hypot(friction(dx, width), friction(dy, height));
+        float threshold = Math.min(72f * density, height * 0.17f);
+        float speed = FLING_DP * density * (dy > 0 ? 1.15f : 1f);
+        return height > 0 && dy != 0 && (distance >= threshold ||
+            (Math.abs(velocity) >= speed && Math.signum(velocity) == Math.signum(dy)));
     }
 
     /** True when releasing a vertical stack drag should advance to next/previous widget. */
@@ -276,73 +304,13 @@ final class FreeGridMath {
      */
     static int[][] computeReflow(int fx, int fy, int fSpanX, int fSpanY,
                                  int cols, int rows, int[][] itemBounds, int selfIndex) {
-        if (cols < 1 || rows < 1 || fx < 0 || fy < 0 || fx + fSpanX > cols || fy + fSpanY > rows) {
-            return null;
-        }
-        int n = itemBounds.length;
-        int[][] out = new int[n][2];
-        boolean[][] used = new boolean[rows][cols];
-
-        // Reserve the resizing folder's target footprint first.
-        for (int y = fy; y < fy + fSpanY; y++) {
-            for (int x = fx; x < fx + fSpanX; x++) used[y][x] = true;
-        }
-
-        // First pass: lock all non-overlapping items in their original cells.
-        boolean[] needMove = new boolean[n];
-        for (int i = 0; i < n; i++) {
-            int cx = itemBounds[i][0], cy = itemBounds[i][1];
-            int sx = Math.max(1, itemBounds[i][2]), sy = Math.max(1, itemBounds[i][3]);
-            out[i][0] = cx;
-            out[i][1] = cy;
-            if (i == selfIndex) continue;
-            if (cx < 0 || cy < 0 || cx + sx > cols || cy + sy > rows) continue;
-            boolean overlaps = false;
-            for (int y = cy; y < cy + sy && !overlaps; y++) {
-                for (int x = cx; x < cx + sx; x++) {
-                    if (used[y][x]) { overlaps = true; break; }
-                }
-            }
-            if (overlaps) {
-                needMove[i] = true;
-            } else {
-                for (int y = cy; y < cy + sy; y++) {
-                    for (int x = cx; x < cx + sx; x++) used[y][x] = true;
-                }
-            }
-        }
-
-        // Second pass: place each displaced item into the closest free slot (Manhattan distance, reading-order tie break).
-        for (int i = 0; i < n; i++) {
-            if (!needMove[i]) continue;
-            int origX = itemBounds[i][0], origY = itemBounds[i][1];
-            int sx = Math.max(1, itemBounds[i][2]), sy = Math.max(1, itemBounds[i][3]);
-            int bestX = -1, bestY = -1, bestDist = Integer.MAX_VALUE;
-            for (int y = 0; y <= rows - sy; y++) {
-                for (int x = 0; x <= cols - sx; x++) {
-                    boolean free = true;
-                    for (int yy = y; yy < y + sy && free; yy++) {
-                        for (int xx = x; xx < x + sx; xx++) {
-                            if (used[yy][xx]) { free = false; break; }
-                        }
-                    }
-                    if (!free) continue;
-                    int dist = Math.abs(x - origX) + Math.abs(y - origY);
-                    if (dist < bestDist) {
-                        bestDist = dist;
-                        bestX = x;
-                        bestY = y;
-                    }
-                }
-            }
-            if (bestX < 0) return null; // Page is too full to fit displaced item cleanly.
-            out[i][0] = bestX;
-            out[i][1] = bestY;
-            for (int yy = bestY; yy < bestY + sy; yy++) {
-                for (int xx = bestX; xx < bestX + sx; xx++) used[yy][xx] = true;
-            }
-        }
-        return out;
+        if (selfIndex < 0 || selfIndex >= itemBounds.length) return null;
+        int[] sizes = new int[itemBounds.length];
+        java.util.Arrays.fill(sizes, -1);
+        sizes[selfIndex] = SIZE_1X1;
+        int[][] bounds = itemBounds.clone();
+        bounds[selfIndex] = new int[]{fx, fy, fSpanX, fSpanY};
+        return PagePlanner.plan(cols, rows, bounds, sizes);
     }
 
     /** Pick nearest valid size allowing neighbor reflow whenever total page space suffices. */

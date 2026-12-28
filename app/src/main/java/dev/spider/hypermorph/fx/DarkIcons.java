@@ -1,22 +1,23 @@
 package dev.spider.hypermorph.fx;
 
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.pm.LauncherActivityInfo;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
-import android.graphics.Rect;
 import android.graphics.drawable.AdaptiveIconDrawable;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LayerDrawable;
 import dev.spider.hypermorph.fx.xp.XC_MethodHook;
 import dev.spider.hypermorph.fx.xp.XposedBridge;
 import dev.spider.hypermorph.fx.xp.XposedHelpers;
 import java.lang.reflect.Method;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Smart Dark App Icons engine for HyperOS 3 Java launcher (com.miui.home).
@@ -30,22 +31,60 @@ import java.util.Map;
  */
 public final class DarkIcons {
     private static final String TAG = "HyperMorph.DarkIcons";
-    private static final int PLATE_TOP_R = 39, PLATE_TOP_G = 41, PLATE_TOP_B = 50;     // #272932
-    private static final int PLATE_BOT_R = 20, PLATE_BOT_G = 21, PLATE_BOT_B = 26;     // #14151A
+    private static final int PLATE_TOP_R = 45, PLATE_TOP_G = 46, PLATE_TOP_B = 48;
+    private static final int PLATE_BOT_R = 21, PLATE_BOT_G = 22, PLATE_BOT_B = 24;
     private static final int NEUTRAL_TOP_R = 36, NEUTRAL_TOP_G = 37, NEUTRAL_TOP_B = 41; // #242529
     private static final int NEUTRAL_BOT_R = 19, NEUTRAL_BOT_G = 20, NEUTRAL_BOT_B = 23; // #131417
-    private static final int CACHE_LIMIT = 64;
-
+    private static final int CACHE_BYTES = 8 * 1024 * 1024;
     private static final ThreadLocal<Boolean> BUSY = new ThreadLocal<>();
-    private static final Map<String, Bitmap> CACHE = new LinkedHashMap<>(CACHE_LIMIT, 0.75f, true) {
-        @Override protected boolean removeEldestEntry(Map.Entry<String, Bitmap> eldest) {
-            return size() > CACHE_LIMIT;
+    private static final Map<String, Bitmap> CACHE = new LinkedHashMap<>(64, 0.75f, true);
+    private static int usedBytes;
+    private static DarkLayers layers;
+
+    // A single spare ARGB buffer can be reused across loader threads without blocking
+    // a simultaneous icon request. The live drawables never retain this array.
+    private static final AtomicReference<int[]> spare = new AtomicReference<>();
+
+    static int[] takeBuffer(int count) {
+        int[] pixels = spare.getAndSet(null);
+        return pixels != null && pixels.length >= count ? pixels : new int[count];
+    }
+
+    static void releaseBuffer(int[] pixels) {
+        spare.compareAndSet(null, pixels);
+    }
+
+    static void clearCache() {
+        synchronized (CACHE) { CACHE.clear(); usedBytes = 0; }
+        spare.set(null);
+    }
+
+    static Bitmap cached(String id) {
+        if (id == null) return null;
+        synchronized (CACHE) {
+            Bitmap result = CACHE.get(id);
+            return result == null || result.isRecycled() ? null : result;
         }
-    };
+    }
+
+    static void cache(String id, Bitmap image) {
+        if (id == null) return;
+        synchronized (CACHE) {
+            Bitmap old = CACHE.put(id, image);
+            usedBytes += image.getAllocationByteCount();
+            if (old != null) usedBytes -= old.getAllocationByteCount();
+            if (usedBytes > CACHE_BYTES) {
+                var entries = CACHE.values().iterator();
+                do {
+                    usedBytes -= entries.next().getAllocationByteCount();
+                    entries.remove(); // Home may still draw an evicted image.
+                } while (usedBytes > CACHE_BYTES);
+            }
+        }
+    }
+
     private static boolean themeLive;
     private static Method mIsFancy;
-    private static Method mGetBgLayer;
-    private static Method mGetFgLayers;
     private static ColorMatrixColorFilter lightLiveFilter;
     private static ColorMatrixColorFilter darkLiveFilter;
     private static boolean warned;
@@ -54,17 +93,20 @@ public final class DarkIcons {
 
     static void prepare(ClassLoader cl, boolean liveIcons) {
         themeLive = liveIcons;
-        synchronized (CACHE) { CACHE.clear(); }
+        clearCache();
+        layers = null;
         try {
             Class<?> maml = XposedHelpers.findClassIfExists("com.miui.launcher.utils.MamlUtils", cl);
             if (maml != null) mIsFancy = findMethod(maml, "isFancyDrawable", Drawable.class);
             Class<?> layerCls = XposedHelpers.findClassIfExists(
                 "com.miui.home.launcher.graphics.drawable.LayerAdaptiveIconDrawable", cl);
             if (layerCls != null) {
-                mGetBgLayer = findMethod(layerCls, "getBackgroundLayer");
-                mGetFgLayers = findMethod(layerCls, "getForegroundLayers");
+                layers = new DarkLayers(layerCls);
+                if (liveIcons) layers.enableCalendar();
             }
-        } catch (Throwable ignored) {}
+        } catch (ReflectiveOperationException | RuntimeException t) {
+            android.util.Log.w(TAG, "Native layers unavailable", t);
+        }
     }
 
     static void install(Context ctx, ClassLoader cl, boolean liveIcons) {
@@ -77,11 +119,8 @@ public final class DarkIcons {
                 if (Boolean.TRUE.equals(BUSY.get())) return;
                 BUSY.set(Boolean.TRUE);
                 try {
-                    String key = null;
-                    if (p.args.length > 0 && p.args[0] instanceof LauncherActivityInfo info && info.getComponentName() != null) {
-                        key = info.getComponentName().flattenToShortString();
-                    }
-                    Drawable out = transform(ctx, key, d);
+                    LauncherActivityInfo info = p.args.length > 0 && p.args[0] instanceof LauncherActivityInfo a ? a : null;
+                    Drawable out = transform(ctx, info, null, d);
                     if (out != null && out != d) p.setResult(out);
                 } catch (Throwable t) {
                     if (!warned) { warned = true; android.util.Log.w(TAG, "getActivityIcon", t); }
@@ -98,7 +137,7 @@ public final class DarkIcons {
                 BUSY.set(Boolean.TRUE);
                 try {
                     String key = p.args.length > 0 && p.args[0] instanceof String s ? "raw:" + s : null;
-                    Drawable out = transform(ctx, key, d);
+                    Drawable out = transform(ctx, null, key, d);
                     if (out != null && out != d) p.setResult(out);
                 } catch (Throwable t) {
                     if (!warned) { warned = true; android.util.Log.w(TAG, "getRawIcon", t); }
@@ -108,7 +147,7 @@ public final class DarkIcons {
             }
         });
 
-        android.util.Log.i(TAG, "Installed Dark app icons 0.32.4 (live=" + liveIcons + ")");
+        android.util.Log.i(TAG, "Dark icons (layers=" + (layers != null) + ", live=" + liveIcons + ")");
     }
 
     private static Method findMethod(Class<?> cls, String name, Class<?>... args) {
@@ -122,7 +161,7 @@ public final class DarkIcons {
     }
 
     private static boolean isLiveIcon(Drawable d) {
-        if (d == null) return false;
+        if (d == null || d instanceof BitmapDrawable || d instanceof android.graphics.drawable.ColorDrawable) return false;
         String name = d.getClass().getSimpleName();
         if (name.contains("Fancy") || name.contains("Animating") || name.contains("Maml") || name.contains("Live")) {
             return true;
@@ -131,34 +170,47 @@ public final class DarkIcons {
             try { if (Boolean.TRUE.equals(mIsFancy.invoke(null, d))) return true; }
             catch (Throwable ignored) {}
         }
-        if (mGetFgLayers != null && mGetBgLayer != null
-            && d.getClass().getName().endsWith("LayerAdaptiveIconDrawable")) {
-            try {
-                if (isLiveLayer(mGetBgLayer.invoke(d))) return true;
-                Object list = mGetFgLayers.invoke(d);
-                if (list instanceof List<?> layers) {
-                    for (Object l : layers) if (isLiveLayer(l)) return true;
-                }
-            } catch (Throwable ignored) {}
+        if (d instanceof AdaptiveIconDrawable ad) {
+            return isLiveIcon(ad.getBackground()) || isLiveIcon(ad.getForeground());
         }
-        return false;
+        if (d instanceof LayerDrawable ld) {
+            for (int i = 0; i < ld.getNumberOfLayers(); i++) {
+                if (isLiveIcon(ld.getDrawable(i))) return true;
+            }
+        }
+        return d instanceof android.graphics.drawable.Animatable;
     }
 
-    private static boolean isLiveLayer(Object layer) {
-        if (layer == null) return false;
-        String sn = layer.getClass().getSimpleName();
-        return sn.contains("Fancy") || sn.contains("Animating") || sn.contains("Maml");
-    }
-
-    static Drawable transform(Context ctx, String key, Drawable d) {
-        if (isLiveIcon(d)) {
-            if (!themeLive) return d;
+    static Drawable transform(Context ctx, LauncherActivityInfo info, String key, Drawable d) {
+        ComponentName name = info == null ? null : info.getComponentName();
+        boolean live = isLiveIcon(d);
+        if (live && !themeLive) return d;
+        int size = Math.min(targetSize(d), Math.max(128, Math.round(80 * ctx.getResources().getDisplayMetrics().density)));
+        if (name != null) {
+            key = info.getApplicationInfo().uid + ":" + name.flattenToShortString()
+                    + ":" + info.getApplicationInfo().sourceDir;
+        }
+        if (key != null) {
+            key += ":" + size + ":" + ctx.getResources().getConfiguration().uiMode;
+            if (d instanceof BitmapDrawable b) key += ":" + b.getBitmap().getGenerationId();
+        }
+        if (d instanceof AdaptiveIconDrawable ad && name != null && layers != null) {
+            try {
+                Drawable themed = layers.compose(ctx.getResources(), name, ad, key, size, live);
+                if (themed != null) return themed;
+            } catch (ReflectiveOperationException | RuntimeException t) {
+                if (!warned) { warned = true; android.util.Log.w(TAG, "Native icon composition", t); }
+            }
+        }
+        // Never flatten another profile's badge, even if this Home build lacks native layers.
+        if (info != null && !info.getUser().equals(android.os.Process.myUserHandle())) return d;
+        if (live) {
             int style = sampleLiveStyle(d);
             if (style == 1) {
                 // Bright card + bright center (e.g. Calendar): invert luminance preserving hue.
-                Drawable live = d.mutate();
-                live.setColorFilter(getLightLiveFilter());
-                return live;
+                Drawable icon = d.mutate();
+                icon.setColorFilter(getLightLiveFilter());
+                return icon;
             }
             if (style == 2 && d instanceof AdaptiveIconDrawable ad && ad.getBackground() != null) {
                 // Bright border + dark dial center (e.g. Clock): darken background ring ONLY.
@@ -166,21 +218,14 @@ public final class DarkIcons {
                 ad.getBackground().mutate().setColorFilter(getLightLiveFilter());
                 return ad;
             }
-            Drawable live = d.mutate();
-            live.setColorFilter(getDarkLiveFilter());
-            return live;
+            Drawable icon = d.mutate();
+            icon.setColorFilter(getDarkLiveFilter());
+            return icon;
         }
-        if (key != null) {
-            Bitmap cached;
-            synchronized (CACHE) { cached = CACHE.get(key); }
-            if (cached != null && !cached.isRecycled()) {
-                return new BitmapDrawable(ctx.getResources(), cached);
-            }
-        }
-        int size = targetSize(d);
+        Bitmap cached = cached(key);
+        if (cached != null) return new BitmapDrawable(ctx.getResources(), cached);
         Bitmap out = convertDrawable(d, size);
-        if (out == null) return d;
-        if (key != null) { synchronized (CACHE) { CACHE.put(key, out); } }
+        cache(key, out);
         return new BitmapDrawable(ctx.getResources(), out);
     }
 
@@ -194,12 +239,9 @@ public final class DarkIcons {
     private static int sampleLiveStyle(Drawable d) {
         try {
             int s = 28;
-            Rect oldBounds = d.copyBounds();
             Bitmap bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
             Canvas c = new Canvas(bmp);
-            d.setBounds(0, 0, s, s);
-            d.draw(c);
-            d.setBounds(oldBounds);
+            DarkLayers.draw(d, c, 0, s);
             int[] px = new int[s * s];
             bmp.getPixels(px, 0, s, 0, 0, s, s);
             bmp.recycle();
@@ -259,8 +301,7 @@ public final class DarkIcons {
     private static Bitmap convertDrawable(Drawable d, int size) {
         Bitmap full = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         Canvas cf = new Canvas(full);
-        d.setBounds(0, 0, size, size);
-        d.draw(cf);
+        DarkLayers.draw(d, cf, 0, size);
         int[] fullPx = new int[size * size];
         full.getPixels(fullPx, 0, size, 0, 0, size, size);
 
@@ -270,21 +311,18 @@ public final class DarkIcons {
             if (fg != null && bg != null) {
                 try {
                     int pad = size / 4;
-                    Bitmap fgBmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
-                    Canvas cfg = new Canvas(fgBmp);
-                    fg.setBounds(-pad, -pad, size + pad, size + pad);
-                    fg.draw(cfg);
-                    int[] fgPx = new int[size * size];
-                    fgBmp.getPixels(fgPx, 0, size, 0, 0, size, size);
-                    fgBmp.recycle();
-
-                    Bitmap bgBmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
-                    Canvas cbg = new Canvas(bgBmp);
-                    bg.setBounds(-pad, -pad, size + pad, size + pad);
-                    bg.draw(cbg);
-                    int[] bgPx = new int[size * size];
-                    bgBmp.getPixels(bgPx, 0, size, 0, 0, size, size);
-                    bgBmp.recycle();
+                    Bitmap tmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+                    int[] fgPx = new int[size * size], bgPx = new int[size * size];
+                    try {
+                        Canvas c = new Canvas(tmp);
+                        DarkLayers.draw(fg, c, -pad, size + pad);
+                        tmp.getPixels(fgPx, 0, size, 0, 0, size, size);
+                        tmp.eraseColor(0);
+                        DarkLayers.draw(bg, c, -pad, size + pad);
+                        tmp.getPixels(bgPx, 0, size, 0, 0, size, size);
+                    } finally {
+                        tmp.recycle();
+                    }
 
                     if (convertAdaptivePixels(fullPx, bgPx, fgPx, size, size)) {
                         full.setPixels(fullPx, 0, size, 0, 0, size, size);
@@ -369,6 +407,7 @@ public final class DarkIcons {
         float tintW = brandBg ? plateTintWeight(bgStats.r, bgStats.g, bgStats.b) : 0f;
         boolean neutralBase = brandBg && isYellowBand(bgStats.r, bgStats.g, bgStats.b);
 
+        float[] rgb = new float[3];
         for (int y = 0; y < h; y++) {
             float yf = (float) y / Math.max(1, h - 1);
             int baseR = plateChannel(yf, 0, neutralBase, brandBg, tintR, tintW);
@@ -406,7 +445,7 @@ public final class DarkIcons {
                         fg = mix(fg, lift * 0.97f, 0.92f);
                         fb = mix(fb, lift, 0.92f);
                     } else if (sat(fr, fg, fb) > 0.15f) {
-                        float[] boosted = liftColorForDarkPlate(fr, fg, fb, 1.08f);
+                        float[] boosted = liftColorForDarkPlate(rgb, fr, fg, fb, 1.08f);
                         fr = boosted[0]; fg = boosted[1]; fb = boosted[2];
                     }
                 }
@@ -457,6 +496,7 @@ public final class DarkIcons {
         float tintW = solidBrand ? plateTintWeight(bg.r, bg.g, bg.b) : 0f;
         boolean neutralBase = solidBrand && isYellowBand(bg.r, bg.g, bg.b);
 
+        float[] rgb = new float[3];
         for (int y = 0; y < h; y++) {
             float yf = (float) y / Math.max(1, h - 1);
             int baseR = plateChannel(yf, 0, neutralBase, solidBrand, tintR, tintW);
@@ -485,7 +525,7 @@ public final class DarkIcons {
                         fg = mix(fg, 0.93f, 0.90f);
                         fb = mix(fb, 0.96f, 0.90f);
                     } else if (plateW < 0.5f && fs > 0.20f) {
-                        float[] lifted = liftColorForDarkPlate(fr, fg, fb, 1.08f);
+                        float[] lifted = liftColorForDarkPlate(rgb, fr, fg, fb, 1.08f);
                         fr = lifted[0]; fg = lifted[1]; fb = lifted[2];
                     }
                     int or = Math.round(clamp255(mix(fr * 255f, baseR, plateW) + rim));
@@ -501,7 +541,7 @@ public final class DarkIcons {
                     if (plateW < 0.5f && fl > 0.78f && fs < 0.22f) {
                         fr = acc[0]; fg = acc[1]; fb = acc[2];
                     } else if (plateW < 0.5f && fs > 0.20f) {
-                        float[] lifted = liftColorForDarkPlate(fr, fg, fb, 1.08f);
+                        float[] lifted = liftColorForDarkPlate(rgb, fr, fg, fb, 1.08f);
                         fr = lifted[0]; fg = lifted[1]; fb = lifted[2];
                     }
                     int or = Math.round(clamp255(mix(fr * 255f, baseR, plateW) + rim));
@@ -513,7 +553,7 @@ public final class DarkIcons {
                     float fs = sat(r, g, b);
                     float nr, ng, nb;
                     if (fs >= 0.25f && fl < 0.30f) {
-                        float[] lifted = liftColorForDarkPlate(r, g, b, 1.08f);
+                        float[] lifted = liftColorForDarkPlate(rgb, r, g, b, 1.08f);
                         nr = lifted[0] * 255f; ng = lifted[1] * 255f; nb = lifted[2] * 255f;
                     } else if (fl < 0.04f) {
                         nr = 19f; ng = 20f; nb = 25f;
@@ -530,7 +570,7 @@ public final class DarkIcons {
                     int ob = Math.round(clamp255(nb + rim));
                     px[i] = (a << 24) | (or << 16) | (og << 8) | ob;
                 } else {
-                    float[] bcol = boostColor(r, g, b, 1.10f);
+                    float[] bcol = boostColor(rgb, r, g, b, 1.10f);
                     int or = Math.round(clamp255(bcol[0] * 255f * 0.70f + 8f + rim));
                     int og = Math.round(clamp255(bcol[1] * 255f * 0.70f + 9f + rim));
                     int ob = Math.round(clamp255(bcol[2] * 255f * 0.72f + 12f + rim));
@@ -722,6 +762,7 @@ public final class DarkIcons {
         float tintW = plate.brand ? plateTintWeight(plate.r, plate.g, plate.b) : 0f;
         boolean neutralBase = plate.brand && isYellowBand(plate.r, plate.g, plate.b);
 
+        float[] rgb = new float[3];
         for (int y = 0; y < h; y++) {
             float yf = (float) y / Math.max(1, h - 1);
             int baseR = plateChannel(yf, 0, neutralBase, plate.brand, tintR, tintW);
@@ -758,7 +799,7 @@ public final class DarkIcons {
 
                 // Fold dark outer borders/corners around a nested white badge (e.g. PW) back into the
                 // obsidian plate instead of lifting them to white like inner ink letters.
-                if (plate.light && fl < 0.34f && fs < 0.22f && nearOuterFrame(x, y, w, h)) {
+                if (plate.light && (fs < .28f || fl < .26f) && nearOuterFrame(x, y, w, h)) {
                     int or = Math.round(clamp255(baseR + rim));
                     int og = Math.round(clamp255(baseG + rim));
                     int ob = Math.round(clamp255(baseB + rim));
@@ -767,13 +808,14 @@ public final class DarkIcons {
                 }
 
                 if (plate.light) {
-                    if (plateW < 0.6f && fs < 0.22f && fl < 0.34f) {
+                    if (fs < 0.22f && fl < plate.r && plate.r > .55f) {
+                        plateW = clamp01(fl / plate.r);
                         // Lift dark letters/glyphs (PW, App Freezing snowflake) to crisp off-white.
-                        fr = mix(fr, 0.92f, 0.92f);
-                        fg = mix(fg, 0.93f, 0.92f);
-                        fb = mix(fb, 0.96f, 0.92f);
+                        fr = 0.92f;
+                        fg = 0.93f;
+                        fb = 0.96f;
                     } else if (plateW < 0.5f && fs > 0.20f) {
-                        float[] boosted = liftColorForDarkPlate(fr, fg, fb, 1.08f);
+                        float[] boosted = liftColorForDarkPlate(rgb, fr, fg, fb, 1.08f);
                         fr = boosted[0]; fg = boosted[1]; fb = boosted[2];
                     }
                 } else if (plate.brand) {
@@ -794,16 +836,10 @@ public final class DarkIcons {
     }
 
     private static boolean nearOuterFrame(int x, int y, int w, int h) {
-        int m = Math.max(3, Math.min(w, h) / 7);
-        if (x < m || y < m || x >= w - m || y >= h - m) return true;
-        int cm = Math.max(6, Math.min(w, h) / 3);
-        boolean left = x < cm, right = x >= w - cm, top = y < cm, bot = y >= h - cm;
-        if ((left || right) && (top || bot)) {
-            int dx = left ? x : (w - 1 - x);
-            int dy = top ? y : (h - 1 - y);
-            return dx + dy < cm;
-        }
-        return false;
+        // The boundary of a round inset needs the same treatment at every angle.
+        float dx = (x + .5f) / w - .5f;
+        float dy = (y + .5f) / h - .5f;
+        return dx * dx + dy * dy > .143f;
     }
 
     private static boolean nearColor(int c1, int c2) {
@@ -904,7 +940,7 @@ public final class DarkIcons {
             || ((mask[y * w + Math.min(w - 1, x + d)] >>> 24) & 0xFF) < 128;
         if (!edge) return 0f;
         float topBias = 1f - (float) y / Math.max(1, h - 1);
-        return 7f + 15f * topBias;
+        return 2f + 5f * topBias;
     }
 
     private static float[] vividAccent(float r, float g, float b) {
@@ -936,9 +972,9 @@ public final class DarkIcons {
     }
 
     /** Gently boosts low-luminance saturated glyphs (Flipkart, HyperCeiler, RailOne) so they stay crisp on dark plates. */
-    private static float[] liftColorForDarkPlate(float r, float g, float b, float satMul) {
+    private static float[] liftColorForDarkPlate(float[] rgb, float r, float g, float b, float satMul) {
         float l = lum(r, g, b);
-        float[] boosted = boostColor(r, g, b, satMul);
+        float[] boosted = boostColor(rgb, r, g, b, satMul);
         if (l >= 0.30f || sat(r, g, b) < 0.24f) return boosted;
         float max = Math.max(r, Math.max(g, b));
         float min = Math.min(r, Math.min(g, b));
@@ -962,16 +998,18 @@ public final class DarkIcons {
         else if (h < 4f) { og = x; ob = c; }
         else if (h < 5f) { or = x; ob = c; }
         else { or = c; ob = x; }
-        return new float[]{clamp01(or + m), clamp01(og + m), clamp01(ob + m)};
+        rgb[0] = clamp01(or + m);
+        rgb[1] = clamp01(og + m);
+        rgb[2] = clamp01(ob + m);
+        return rgb;
     }
 
-    private static float[] boostColor(float r, float g, float b, float satMul) {
+    private static float[] boostColor(float[] rgb, float r, float g, float b, float satMul) {
         float l = lum(r, g, b);
-        return new float[]{
-            clamp01(l + (r - l) * satMul),
-            clamp01(l + (g - l) * satMul),
-            clamp01(l + (b - l) * satMul)
-        };
+        rgb[0] = clamp01(l + (r - l) * satMul);
+        rgb[1] = clamp01(l + (g - l) * satMul);
+        rgb[2] = clamp01(l + (b - l) * satMul);
+        return rgb;
     }
 
     private static float colorDist(float r1, float g1, float b1, float r2, float g2, float b2) {

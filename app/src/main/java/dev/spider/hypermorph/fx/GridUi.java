@@ -6,6 +6,8 @@ import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.Outline;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
@@ -202,12 +204,63 @@ final class GridUi {
         return dlg;
     }
 
-    static Dialog stackExpandLayer(Activity a, int activeIndex, String[] titles, String[] sizes,
+    static void folderPicker(Activity a, int current, boolean[] enabled, java.util.function.IntConsumer pick) {
+        Colors c = new Colors(a);
+        Dialog dialog = new Dialog(a);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout rows = new LinearLayout(a);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        rows.setGravity(Gravity.CENTER_HORIZONTAL);
+        rows.setBackground(round(c.card, dpf(a, 28), 0, 0));
+        rows.setPadding(dp(a, 12), dp(a, 14), dp(a, 12), dp(a, 14));
+        LinearLayout row = null;
+        int index = 0;
+        for (int size : FreeGridMath.PRESETS) {
+            if (index == 0 || index == 3) {
+                row = new LinearLayout(a);
+                row.setGravity(Gravity.CENTER);
+                rows.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            }
+            index++;
+            boolean selected = current == size;
+            View preview = new View(a) {
+                final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                @Override protected void onDraw(Canvas canvas) {
+                    int cols = FreeGridMath.iconCols(size), lines = FreeGridMath.iconRows(size);
+                    float w = getWidth() * 0.78f, h = getHeight() * 0.72f;
+                    float aspect = (float) FreeGridMath.spanX(size) / FreeGridMath.spanY(size);
+                    w = Math.min(w, h * aspect);
+                    h = w / aspect;
+                    float left = (getWidth()-w)/2, top = (getHeight()-h)/2;
+                    paint.setColor(selected ? c.accent : c.subtleBtn);
+                    float radius = Math.min(w,h)*.24f;
+                    canvas.drawRoundRect(left,top,left+w,top+h,radius,radius,paint);
+                    float side = Math.min(w/cols, h/lines)*.68f;
+                    paint.setColor(selected ? Color.WHITE : c.sub);
+                    for (int y = 0; y < lines; y++) for (int x = 0; x < cols; x++) {
+                        float l = left + (x+.5f)*w/cols - side/2;
+                        float t = top + (y+.5f)*h/lines - side/2;
+                        canvas.drawRoundRect(l,t,l+side,t+side,side*.29f,side*.29f,paint);
+                    }
+                }
+            };
+            preview.setContentDescription(FreeGridMath.spanX(size)+" × "+FreeGridMath.spanY(size)+", "+FreeGridMath.capacity(size));
+            preview.setSelected(selected);
+            preview.setOnClickListener(v -> { dialog.dismiss(); pick.accept(size); });
+            preview.setEnabled(enabled[size]);
+            preview.setAlpha(enabled[size] ? 1f : 0.28f);
+            row.addView(preview, new LinearLayout.LayoutParams(0, dp(a, 78), 1f));
+        }
+        applyGlassWindow(dialog, a, rows, 382);
+        dialog.show();
+    }
+
+    static Dialog stackExpandLayer(Activity a, int activeIndex, String[] titles, int original,
                                    Bitmap[] thumbs,
                                    java.util.function.IntConsumer onSelect,
                                    java.util.function.BiConsumer<Integer, Integer> onMove,
                                    java.util.function.IntConsumer onRemove,
-                                   Runnable onAdd, Runnable onDissolve) {
+                                   Runnable onAdd) {
         Colors c = new Colors(a);
         Dialog dlg = new Dialog(a);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -229,22 +282,17 @@ final class GridUi {
         head.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         head.setTextColor(c.text);
         headText.addView(head);
-        TextView sub = new TextView(a);
-        sub.setText(titles.length + (titles.length == 1 ? " widget" : " stacked widgets · swipe vertically on Home"));
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        sub.setTextColor(c.sub);
-        headText.addView(sub);
         headRow.addView(headText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView addBtn = new TextView(a);
-        addBtn.setText("+ Add");
+        addBtn.setText("Add");
         addBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         addBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         addBtn.setTextColor(Color.WHITE);
         addBtn.setPadding(dp(a, 14), dp(a, 7), dp(a, 14), dp(a, 7));
         addBtn.setBackground(round(c.accent, dpf(a, 16), 0, 0));
         addBtn.setOnClickListener(v -> { dlg.dismiss(); onAdd.run(); });
-        headRow.addView(addBtn);
+        if (onAdd != null) headRow.addView(addBtn);
         outer.addView(headRow);
 
         ScrollView scroll = new ScrollView(a);
@@ -276,16 +324,6 @@ final class GridUi {
                 LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(dp(a, 62), dp(a, 54));
                 tlp.rightMargin = dp(a, 12);
                 card.addView(thumb, tlp);
-            } else {
-                TextView ph = new TextView(a);
-                ph.setText("⊞");
-                ph.setGravity(Gravity.CENTER);
-                ph.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
-                ph.setTextColor(c.sub);
-                ph.setBackground(round(c.dark ? 0x20FFFFFF : 0x10000000, dpf(a, 12), 0, 0));
-                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(dp(a, 62), dp(a, 54));
-                tlp.rightMargin = dp(a, 12);
-                card.addView(ph, tlp);
             }
 
             LinearLayout meta = new LinearLayout(a);
@@ -297,31 +335,27 @@ final class GridUi {
             tv.setTextColor(active ? c.accent : c.text);
             tv.setSingleLine(true);
             meta.addView(tv);
-            TextView sv = new TextView(a);
-            sv.setText((active ? "Shown · " : "") + sizes[i]);
-            sv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f);
-            sv.setTextColor(c.sub);
-            meta.addView(sv);
             card.addView(meta, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-            if (i > 0) {
-                LinearLayout controls = new LinearLayout(a);
-                controls.setOrientation(LinearLayout.HORIZONTAL);
-                controls.setGravity(Gravity.CENTER_VERTICAL);
-                if (i > 1) {
-                    TextView up = miniPill(a, "↑", c.text, c.subtleBtn);
-                    up.setOnClickListener(v -> { dlg.dismiss(); onMove.accept(idx - 1, -1); });
-                    controls.addView(up, pillLp(a));
+            card.setMinimumHeight(dp(a, 60));
+            card.setOnLongClickListener(v -> v.startDragAndDrop(null, new View.DragShadowBuilder(v), v, 0));
+            card.setOnDragListener((v, event) -> {
+                if (!(event.getLocalState() instanceof View source) || source.getParent() != list) return false;
+                switch (event.getAction()) {
+                    case android.view.DragEvent.ACTION_DRAG_ENTERED -> v.animate().scaleX(.96f).scaleY(.96f).setDuration(120).start();
+                    case android.view.DragEvent.ACTION_DRAG_EXITED, android.view.DragEvent.ACTION_DRAG_ENDED ->
+                        v.animate().scaleX(1).scaleY(1).setDuration(150).start();
+                    case android.view.DragEvent.ACTION_DROP -> {
+                        int from = list.indexOfChild(source);
+                        if (from != idx) { dlg.dismiss(); onMove.accept(from, idx); }
+                    }
                 }
-                if (i < titles.length - 1) {
-                    TextView dn = miniPill(a, "↓", c.text, c.subtleBtn);
-                    dn.setOnClickListener(v -> { dlg.dismiss(); onMove.accept(idx - 1, 1); });
-                    controls.addView(dn, pillLp(a));
-                }
-                TextView rm = miniPill(a, "×", c.danger, c.dark ? 0x28FF6961 : 0x1AE53935);
-                rm.setOnClickListener(v -> { dlg.dismiss(); onRemove.accept(idx - 1); });
-                controls.addView(rm, pillLp(a));
-                card.addView(controls);
+                return true;
+            });
+            if (idx != original) {
+                TextView remove = miniPill(a, "−", c.danger, c.subtleBtn);
+                remove.setContentDescription("Remove " + titles[idx]);
+                remove.setOnClickListener(v -> { dlg.dismiss(); onRemove.accept(idx); });
+                card.addView(remove, new LinearLayout.LayoutParams(dp(a,42),dp(a,42)));
             }
 
             card.setOnClickListener(v -> { dlg.dismiss(); onSelect.accept(idx); });
@@ -337,19 +371,6 @@ final class GridUi {
         LinearLayout footer = new LinearLayout(a);
         footer.setOrientation(LinearLayout.HORIZONTAL);
         footer.setPadding(0, dp(a, 6), 0, 0);
-        if (titles.length > 1) {
-            TextView dissolve = new TextView(a);
-            dissolve.setText("Dissolve stack");
-            dissolve.setGravity(Gravity.CENTER);
-            dissolve.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
-            dissolve.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            dissolve.setTextColor(c.danger);
-            dissolve.setBackground(round(c.dark ? 0x24FF6961 : 0x14E53935, dpf(a, 15), 0, 0));
-            dissolve.setOnClickListener(v -> { dlg.dismiss(); onDissolve.run(); });
-            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, dp(a, 42), 1f);
-            dlp.rightMargin = dp(a, 8);
-            footer.addView(dissolve, dlp);
-        }
         TextView done = new TextView(a);
         done.setText("Done");
         done.setGravity(Gravity.CENTER);
@@ -383,12 +404,6 @@ final class GridUi {
         tv.setTextColor(color);
         tv.setBackground(round(bg, dpf(ctx, 11), 0, 0));
         return tv;
-    }
-
-    private static LinearLayout.LayoutParams pillLp(Context ctx) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(ctx, 30), dp(ctx, 30));
-        lp.leftMargin = dp(ctx, 5);
-        return lp;
     }
 
     private GridUi() {}

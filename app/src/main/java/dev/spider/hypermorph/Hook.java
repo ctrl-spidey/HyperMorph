@@ -1,6 +1,5 @@
 package dev.spider.hypermorph;
 
-import android.animation.ValueAnimator;
 import android.content.*;
 import android.graphics.*;
 import android.os.*;
@@ -15,134 +14,39 @@ public final class Hook implements IXposedHookLoadPackage {
     private Class<?> row;
     private Field keyguard,actual,scroll;
     private final ArrayList<View> rows=new ArrayList<>();
-    private float progress,downX,downY;
-    private boolean tracking,wasLocked;
+    private static final Comparator<View> BY_Y=Comparator.comparingDouble(View::getY);
+    private LockStack stack;
+    private boolean lockMode,routing;
+    private final int[] screen=new int[2];
     private Shade shade;
     private LockPlayer player;
     private ClockLayer clockLayer;
-    private ValueAnimator animation;
-    private float density;
-    private final RectF region=new RectF();
-
-    private float anchor,shift,peek,origin;
-    private boolean lockMode,nativeTouch,swallow;
-    private final int[] screen=new int[2];
-    private final Paint counter=new Paint(Paint.ANTI_ALIAS_FLAG);
-
-    private void prepareLock(ViewGroup parent,View first,Bundle b) throws Exception{
-        parent.getLocationOnScreen(screen);
-        float screenH=parent.getRootView().getHeight();
-        View last=rows.get(rows.size()-1);
-        float end=last.getY()+actual.getInt(last);
-        anchor=Math.min(parent.getHeight()-42*density,screenH*.865f-screen[1]);
-        if(player!=null)anchor=player.limit(anchor,progress<0?36*density:0);
-        if(anchor<first.getY()+actual.getInt(first)+24*density){rows.clear();return;}
-        shift=Math.max(0,anchor-end);
-        anchor=end+shift;
-        peek=Math.min(actual.getInt(first)*.48f,(25+b.getInt("gap"))*density);
-        float top=anchor-actual.getInt(first)-StackGeometry.tail(peek,rows.size()-1);
-        lockMode=true;
-        if(progress<-.5f)region.set(first.getX(),anchor-14*density,first.getX()+first.getWidth(),anchor+40*density);
-        else region.set(first.getX(),top+(first.getY()+shift-top)*Math.max(0,progress),
-            first.getX()+first.getWidth(),anchor+8*density);
-    }
-
-    private void drawLock(Canvas c,View v,int i,Bundle b)throws Exception{
-        float t=Math.max(0,progress), hide=Math.max(0,-progress);
-        if(hide>=1){c.clipRect(0,0,0,0);return;}
-        float bottom=v.getY()+actual.getInt(v);
-        float tail=StackGeometry.tail(peek,rows.size()-1);
-        float compact=anchor-tail+StackGeometry.tail(peek,i);
-        float dest=compact+(bottom+shift-compact)*t;
-        float edge=dest-actual.getInt(v)-2;
-        if(i>0){
-            View prev=rows.get(i-1);
-            float low=anchor-tail+StackGeometry.tail(peek,i-1);
-            edge=low+(prev.getY()+actual.getInt(prev)+shift-low)*t;
+    private AmbientMonitor ambient;
+    boolean awake(){return ambient!=null && ambient.awake();}
+    void screenChanged(boolean awake){
+        if(!awake){
+            resetDeck();
+            if(player!=null)try{player.reset();}catch(Throwable t){XposedBridge.log(t);}
         }
-        float pivot=anchor+18*density;
-        float s=1-.8f*hide;
-        if(hide>0){
-            c.saveLayerAlpha(0,0,c.getWidth(),c.getHeight(),Math.round(255*(1-hide)));
-            c.scale(s,s,region.centerX(),pivot);
-        }
-        c.clipRect(0,edge,c.getWidth(),dest);
-        c.translate(0,dest-bottom);
-        float width=StackGeometry.scale(Math.min(i,2),b.getInt("inset"),t);
-        c.scale(width,width,v.getX()+v.getWidth()/2,bottom);
-    }
-
-    private void drawCount(Canvas c){
-        if(!lockMode || progress>=0 || rows.isEmpty())return;
-        counter.setTextSize(15*density);
-        counter.setTextAlign(Paint.Align.CENTER);
-        counter.setColor(Color.WHITE);
-        counter.setAlpha(Math.round(-progress*255));
-        counter.setShadowLayer(4*density,0,density,0xaa000000);
-        c.drawText(rows.size()+(rows.size()==1?" notification":" notifications"),region.centerX(),anchor+19*density,counter);
-    }
-    private void lockTouch(XC_MethodHook.MethodHookParam h,ViewGroup parent,MotionEvent e){
-        int action=e.getActionMasked();
-        boolean finish=action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL;
-        if(action==MotionEvent.ACTION_DOWN){
-            tracking=nativeTouch=swallow=false;
-            if(!region.contains(e.getX(),e.getY())){
-                // Block touches on the old positions of cards moved toward the bottom.
-                if(!rows.isEmpty() && e.getY()>=rows.get(0).getY() && e.getY()<region.top &&
-                    e.getX()>=region.left && e.getX()<=region.right){
-                    swallow=true;
-                    h.setResult(true);
-                }
-                return;
-            }
-            if(animation!=null)animation.cancel();
-            origin=Math.round(progress);downX=e.getX();downY=e.getY();
-            nativeTouch=progress==1;tracking=!nativeTouch;
-            parent.requestDisallowInterceptTouchEvent(true);
-        }
-        if(swallow){h.setResult(true);if(finish)swallow=false;return;}
-        float dy=downY-e.getY();
-        if(nativeTouch){
-            MotionEvent mapped=MotionEvent.obtain(e);
-            mapped.offsetLocation(0,-shift);
-            h.args[0]=mapped;
-            h.setObjectExtra("mapped",mapped);
-            if(action==MotionEvent.ACTION_MOVE && dy < -10*density && -dy>Math.abs(e.getX()-downX)){
-                mapped.setAction(MotionEvent.ACTION_CANCEL);
-                nativeTouch=false;tracking=true;
-            }
-            if(finish){nativeTouch=false;parent.requestDisallowInterceptTouchEvent(false);}
-            return;
-        }
-        if(!tracking)return;
-        if(action==MotionEvent.ACTION_MOVE){
-            progress=Math.max(-1,Math.min(1,origin+dy/(115*density)));
-            parent.invalidate();
-        }
-        if(finish){
-            tracking=false;parent.requestDisallowInterceptTouchEvent(false);
-            boolean tap=Math.abs(dy)<10*density && Math.abs(e.getX()-downX)<10*density;
-            float next=origin;
-            if(action==MotionEvent.ACTION_UP){
-                if(tap || dy>26*density)next++;
-                else if(dy < -26*density)next--;
-            }
-            reveal(parent,Math.max(-1,Math.min(1,next)));
-        }
-        h.setResult(true);
+        if(clockLayer!=null)try{clockLayer.screenChanged(awake);}catch(Throwable t){XposedBridge.log(t);}
+        View parent=target.get();
+        if(parent!=null)parent.invalidate();
     }
 
     private void resetDeck(){
-        if(animation!=null)animation.cancel();
-        routing=lockMode=nativeTouch=swallow=false;tracking=false;progress=0;rows.clear();region.setEmpty();
+        if(stack!=null)stack.reset();
+        routing=lockMode=false;
+        rows.clear();
     }
+
     private float stockTop=Float.MAX_VALUE;
     private void prepare(ViewGroup parent) throws Exception{
         stockTop=Float.MAX_VALUE;
-        lockMode=false;rows.clear();region.setEmpty();
+        rows.clear();
         Bundle b=config;
-        if(failed || !stackReady)return;
+        if(failed || !awake())return;
         if(player!=null)try{player.prepare(parent,b);}catch(Throwable t){player.fail(t);}
+        if(!stackReady)return;
         if(!b.getBoolean("lockStack")){
             if(b.getInt("responsive",1)!=0 && b.getBoolean("dial") && parent.isShown()){
                 for(int i=0;i<parent.getChildCount();i++){
@@ -155,44 +59,33 @@ public final class Hook implements IXposedHookLoadPackage {
             }
             return;
         }
-        if(scroll.getInt(parent)!=0 || parent.getContext().getSystemService(
+        if(parent.getContext().getSystemService(
             android.view.accessibility.AccessibilityManager.class).isTouchExplorationEnabled())return;
+        boolean scrolling=scroll.getInt(parent)!=0;
         for(int i=0;i<parent.getChildCount();i++){
             View v=parent.getChildAt(i);
-            if(row.isInstance(v) && v.getVisibility()==View.VISIBLE && v.getAlpha()>.05f &&
-                v.getWidth()>0 && actual.getInt(v)>0 && v.getY()>=0 && v.getY()<parent.getHeight())
-                rows.add(v);
+            if(!row.isInstance(v) || v.getVisibility()!=View.VISIBLE || v.getAlpha()<=.05f ||
+                v.getWidth()<=0 || actual.getInt(v)<=0)continue;
+            if(scrolling){
+                lockMode=keyguard.getBoolean(v) && stack.nativeScroll(parent);
+                return;
+            }
+            if(v.getY()>=0 && v.getY()<parent.getHeight())rows.add(v);
         }
         if(rows.isEmpty())return;
-        rows.sort(Comparator.comparingDouble(View::getY));
-        View first=rows.get(0);
-        boolean lock=keyguard.getBoolean(first);
-        if(lock!=wasLocked){wasLocked=lock;resetDeck();parent.postInvalidateOnAnimation();return;}
-        if(!lock){rows.clear();return;}
-        density=parent.getResources().getDisplayMetrics().density;
-        prepareLock(parent,first,b);
+        rows.sort(BY_Y);
+        if(!keyguard.getBoolean(rows.get(0))){rows.clear();return;}
+        lockMode=stack.prepare(parent,rows,actual,b,player);
     }
-    private void reveal(View parent,float end){
-        if(animation!=null)animation.cancel();
-        ValueAnimator a=ValueAnimator.ofFloat(progress,end);
-        animation=a;
-        a.setDuration(lockMode?320:240);
-        a.setInterpolator(new android.view.animation.DecelerateInterpolator());
-        a.addUpdateListener(value->{
-            progress=(Float)value.getAnimatedValue();
-
-            parent.invalidate();
-        });
-        a.start();
-    }
-    private boolean routing;
     private void hookDeck(Class<?> layout){
+        stack=new LockStack();
         Class<?> window=XposedHelpers.findClass("com.android.systemui.shade.NotificationShadeWindowView",layout.getClassLoader());
         XposedHelpers.findAndHookMethod(window,"dispatchTouchEvent",MotionEvent.class,new XC_MethodHook(){
             protected void beforeHookedMethod(MethodHookParam h){
                 View parent=target.get();
                 MotionEvent event=(MotionEvent)h.args[0];
                 try{ControlStudio.watch((View)h.thisObject,event);}catch(Throwable ignored){}
+                if(!awake())return;
                 if(!failed && player!=null)try{
                     if(player.touch((View)h.thisObject,event)){h.setResult(true);return;}
                 }catch(Throwable t){player.fail(t);}
@@ -203,15 +96,15 @@ public final class Hook implements IXposedHookLoadPackage {
                 if(action==MotionEvent.ACTION_DOWN){
                     routing=false;
                     if(failed || !lockMode || parent==null || !parent.isShown() ||
-                        parent.getRootView()!=h.thisObject || !region.contains(
-                        event.getRawX()-screen[0],event.getRawY()-screen[1]))return;
+                        parent.getRootView()!=h.thisObject || !stack.contains(
+                        event.getRawX()-stack.screen[0],event.getRawY()-stack.screen[1]))return;
                     routing=true;
                 }
                 if(!routing || parent==null)return;
                 if(action==MotionEvent.ACTION_CANCEL || action==MotionEvent.ACTION_UP)routing=false;
                 MotionEvent local=MotionEvent.obtain(event);
                 try{
-                    local.setLocation(event.getRawX()-screen[0],event.getRawY()-screen[1]);
+                    local.setLocation(event.getRawX()-stack.screen[0],event.getRawY()-stack.screen[1]);
                     parent.dispatchTouchEvent(local);
                     h.setResult(true);
                 }finally{local.recycle();}
@@ -220,17 +113,20 @@ public final class Hook implements IXposedHookLoadPackage {
         XposedHelpers.findAndHookMethod(layout,"dispatchDraw",Canvas.class,new XC_MethodHook(){
             protected void beforeHookedMethod(MethodHookParam h){
                 try{
+                    boolean previouslyActive=lockMode;
+                    lockMode=false;
                     prepare((ViewGroup)h.thisObject);
-                    if(clockLayer!=null)clockLayer.compact(lockMode?Math.max(0,progress):0,
-                        lockMode?region.top+screen[1]-16*density:stockTop,
+                    if(previouslyActive && !lockMode)resetDeck();
+                    if(clockLayer!=null)clockLayer.compact(lockMode?stack.open():0,
+                        lockMode?stack.clockLimit():stockTop,
                         player==null?Float.MAX_VALUE:player.clockLimit(),player==null?0:player.clockAccent(),
-                        player==null?0:player.sideSpace(),player==null?0:player.expansion());
+                        player==null?0:player.sideSpace(),player==null?0:player.expansion(),(lockMode && stack.moving()) || (player!=null && player.moving()));
                 }
                 catch(Throwable t){resetDeck();failed=true;Tune.apply(Bundle.EMPTY);XposedBridge.log(t);}
             }
             protected void afterHookedMethod(MethodHookParam h){
-                if(!failed){
-                    drawCount((Canvas)h.args[0]);
+                if(!failed && awake()){
+                    if(lockMode)stack.drawCount((Canvas)h.args[0]);
                     if(player!=null)player.draw((Canvas)h.args[0]);
 
                 }
@@ -238,20 +134,20 @@ public final class Hook implements IXposedHookLoadPackage {
         });
         XposedHelpers.findAndHookMethod(layout,"dispatchTouchEvent",MotionEvent.class,new XC_MethodHook(){
             protected void beforeHookedMethod(MethodHookParam h){
-                if(failed || !stackReady)return;
+                if(failed || !awake())return;
                 MotionEvent down=(MotionEvent)h.args[0];
                 if(player!=null && player.hiddenTarget((View)h.thisObject,down) &&
-                    (!lockMode || !region.contains(down.getX(),down.getY()))){h.setResult(false);return;}
-                if(lockMode)lockTouch(h,(ViewGroup)h.thisObject,(MotionEvent)h.args[0]);
+                    (!lockMode || !stack.contains(down.getX(),down.getY()))){h.setResult(false);return;}
+                if(lockMode)stack.touch(h,down);
             }
             protected void afterHookedMethod(MethodHookParam h){
                 MotionEvent mapped=(MotionEvent)h.getObjectExtra("mapped");
                 if(mapped!=null)mapped.recycle();
             }
         });
-        XposedHelpers.findAndHookMethod(layout,"setIsExpanded",boolean.class,new XC_MethodHook(){
+        XposedBridge.hookAllMethods(layout,"setIsExpanded",new XC_MethodHook(){
             protected void afterHookedMethod(MethodHookParam h){
-                if(!(Boolean)h.args[0])resetDeck();
+                if(h.args.length>0 && Boolean.FALSE.equals(h.args[0]))resetDeck();
             }
         });
     }
@@ -306,33 +202,8 @@ public final class Hook implements IXposedHookLoadPackage {
                         if(clockLayer!=null)clockLayer.exit();
                     }
                 });
-                Class<?> sbs=XposedHelpers.findClassIfExists("com.android.systemui.statusbar.StatusBarStateControllerImpl",loader);
-                if(sbs!=null){
-                    XposedBridge.hookAllMethods(sbs,"setIsDozing",new XC_MethodHook(){
-                        protected void afterHookedMethod(MethodHookParam h){
-                            if(clockLayer!=null && h.args.length>0 && h.args[0] instanceof Boolean b)clockLayer.setDozing(b);
-                        }
-                    });
-                    XposedBridge.hookAllMethods(sbs,"setDozeAmountInternal",new XC_MethodHook(){
-                        protected void afterHookedMethod(MethodHookParam h){
-                            if(clockLayer!=null && h.args.length>0 && h.args[0] instanceof Float f)clockLayer.setDozeAmount(f);
-                        }
-                    });
-                }
-                Class<?> dozeSvc=XposedHelpers.findClassIfExists("com.android.keyguard.doze.MiuiDozeService",loader);
-                if(dozeSvc!=null){
-                    XposedBridge.hookAllMethods(dozeSvc,"onDreamingStarted",new XC_MethodHook(){
-                        protected void afterHookedMethod(MethodHookParam h){
-                            if(clockLayer!=null)clockLayer.setDreaming(true);
-                        }
-                    });
-                    XposedBridge.hookAllMethods(dozeSvc,"onDreamingStopped",new XC_MethodHook(){
-                        protected void afterHookedMethod(MethodHookParam h){
-                            if(clockLayer!=null)clockLayer.setDreaming(false);
-                        }
-                    });
-                }
             }catch(Throwable ignored){}
+            ambient=new AmbientMonitor(this,loader);
             try{gaming.install(loader);}catch(Throwable t){Tune.error("Game detection",t);}
             if(bootstrap!=null)for(XC_MethodHook.Unhook hook:bootstrap)hook.unhook();
             XposedBridge.log("HyperMorph: resolved notification views");
@@ -340,13 +211,16 @@ public final class Hook implements IXposedHookLoadPackage {
                 keyguard=XposedHelpers.findField(row,"mOnKeyguard");
                 actual=XposedHelpers.findField(row,"mActualHeight");
                 scroll=XposedHelpers.findField(layout,"mOwnScrollY");
-                try{player=new LockPlayer(layout);}catch(Throwable t){XposedBridge.log(t);}
+            } catch(Throwable t){XposedBridge.log(t);}
+            // Different ROMs omit some stack fields. Media can still use its own header.
+            try {
                 hookDeck(layout);
-                stackReady=true;
+                stackReady=keyguard!=null && actual!=null && scroll!=null;
+                player=new LockPlayer(layout);
             } catch(Throwable t){XposedBridge.log(t);}
             try {
-                shade=new Shade(this,layout,row,keyguard,actual);
-                motionReady=true;
+                if(keyguard!=null && actual!=null)shade=new Shade(this,layout,row,keyguard,actual);
+                motionReady=shade!=null;
             } catch(Throwable t){XposedBridge.log(t);}
             // Quick settings can open before the first notification is drawn.
             XposedBridge.hookAllConstructors(layout,new XC_MethodHook(){
@@ -364,15 +238,23 @@ public final class Hook implements IXposedHookLoadPackage {
                     try{
                         View parent=(View)h.thisObject;
                         if(target.get()!=parent)bindPanel(parent);
+                        if(!awake())return;
                         View v=(View)h.args[1];
                         Bundle b=config;
                         if(player!=null && player.replaces(v)){h.setResult(false);return;}
                         if(!row.isInstance(v) || b==Bundle.EMPTY)return;
                         Canvas canvas=(Canvas)h.args[0];
-                        int index=rows.indexOf(v);
-                        if(lockMode && index>=0){
+                        int index=lockMode?rows.indexOf(v):-1;
+                        if(index>=0){
+                            if(!stack.visible(index)){h.setResult(false);return;}
                             h.setObjectExtra("save",canvas.save());
-                            drawLock(canvas,v,index,b);
+                            stack.transform(canvas,v,index);
+                        }else if(player!=null && player.expansion()>0 && keyguard!=null && actual!=null && keyguard.getBoolean(v)){
+                            // The stock list may be wider than the expanded player too.
+                            int alpha=Math.round(255*PlayerLayout.notificationAlpha(player.expansion()));
+                            if(alpha==0){h.setResult(false);return;}
+                            if(alpha<255)h.setObjectExtra("save",canvas.saveLayerAlpha(v.getX(),v.getY(),
+                                v.getX()+v.getWidth(),v.getY()+actual.getInt(v),alpha));
                         }else if(!lockMode && shade!=null)shade.draw(parent,v,canvas,h,b);
                     } catch(Throwable t){failed=true;Tune.apply(Bundle.EMPTY);XposedBridge.log(t);}
                 }
@@ -408,6 +290,7 @@ public final class Hook implements IXposedHookLoadPackage {
         thread.start();
         worker=new Handler(thread.getLooper());
         gaming.connect(app,worker,this::applyGaming);
+        ambient.connect(app);
         try{clockLayer=new ClockLayer(this,app,worker);}catch(Throwable t){XposedBridge.log(t);}
         app.registerReceiver(new BroadcastReceiver(){
             public void onReceive(Context c,Intent i){refresh(app);}
@@ -417,15 +300,6 @@ public final class Hook implements IXposedHookLoadPackage {
                 android.os.Process.killProcess(android.os.Process.myPid());
             }
         },new IntentFilter("dev.spider.hypermorph.RELOAD_SYSUI"),"dev.spider.hypermorph.CONFIGURE",worker,Context.RECEIVER_EXPORTED);
-        // Keyguard stays expanded across sleep, so setIsExpanded(false) may never run.
-        app.registerReceiver(new BroadcastReceiver(){
-            @Override public void onReceive(Context context,Intent intent){
-                resetDeck();
-                if(player!=null)player.reset();
-                View parent=target.get();
-                if(parent!=null)parent.invalidate();
-            }
-        },new IntentFilter(Intent.ACTION_SCREEN_OFF),Context.RECEIVER_NOT_EXPORTED);
         worker.post(()->refresh(app));
     }
     private void refresh(Context app){
@@ -459,6 +333,8 @@ public final class Hook implements IXposedHookLoadPackage {
                 .putExtra("status",blocked||failed?"Effects paused · reset to restore":
                 "Connected  ·  "+(stackReady?"Lock screen ready":"Lock screen unavailable")+"  ·  "+(motionReady?"Shade ready":"Shade unavailable"))
                 .putExtra("sysuiHooked",true)
+                .putExtra("ambientStatus",ambient.report())
+                .putExtra("playerStatus",player==null?"native":player.report())
                 .putExtra("stackReady",stackReady)
                 .putExtra("motionReady",motionReady)
                 .putExtra("blocked",blocked)

@@ -6,7 +6,6 @@ import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
-import android.graphics.DashPathEffect;
 import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
@@ -66,6 +65,8 @@ final class FolderHost implements Choreographer.FrameCallback {
     private final float[] wSpr = {0f, 0f}, hSpr = {0f, 0f};
     private float targetW, targetH, pullW, pullH;
     private float cardLeft, cardTop, cardRadius;
+    private final float[] leftSpr = new float[2], topSpr = new float[2];
+    private float anchorX, anchorY;
     private float ghostW, ghostH;
     private boolean springRunning;
     private long lastNs;
@@ -73,6 +74,7 @@ final class FolderHost implements Choreographer.FrameCallback {
     private int pressedIndex = -1;
     private int lastInfoCount = -1, lastInfoSize = -1;
     private boolean hasCluster, muted;
+    private int lastPreviewHash;
     private float savedFolderAlpha = 1f;
     private final Rect nativeBox = new Rect();
     private final float[] tmpRect = new float[4], miniOut = new float[4];
@@ -140,6 +142,7 @@ final class FolderHost implements Choreographer.FrameCallback {
         ViewGroup page = pageRef.get();
         if (folder == null || page == null) return;
         dragging = true;
+        mute(folder);
         previewSize = size;
         pullW = pullH = 0f;
         measureAnchor(folder, page, size);
@@ -156,7 +159,7 @@ final class FolderHost implements Choreographer.FrameCallback {
             mounted = true;
         }
         applyCardAppearance(folder.getContext());
-        refreshIcons(folder, size);
+        if (FreeGridMath.isFreestyle(size)) refreshIcons(folder, size);
         layoutAll();
         startSpring();
     }
@@ -174,7 +177,8 @@ final class FolderHost implements Choreographer.FrameCallback {
             previewSize = snappedSize;
             folder.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             measureAnchor(folder, page, snappedSize);
-            refreshIcons(folder, snappedSize);
+            if (FreeGridMath.isFreestyle(snappedSize)) refreshIcons(folder, snappedSize);
+            cardView.invalidateOutline();
         }
 
         int sx = FreeGridMath.spanX(snappedSize);
@@ -241,8 +245,6 @@ final class FolderHost implements Choreographer.FrameCallback {
         lastBlurCorner = -1f;
     }
 
-    float anchorLeft() { return cardLeft; }
-    float anchorTop() { return cardTop; }
 
     boolean containsCard(float pageX, float pageY) {
         if (!mounted || cardView == null) return false;
@@ -260,8 +262,8 @@ final class FolderHost implements Choreographer.FrameCallback {
             bottom = cardTop + hSpr[0];
         } else {
             readNativeIconRect(folder, nativeBox);
-            right = folder.getLeft() + nativeBox.right;
-            bottom = folder.getTop() + nativeBox.bottom;
+            right = folder.getX() + nativeBox.right;
+            bottom = folder.getY() + nativeBox.bottom;
         }
         float hit = Math.max(slopPx, dp(folder.getContext(), 28f));
         return pageX >= right - hit && pageX <= right + hit * 0.5f
@@ -331,8 +333,13 @@ final class FolderHost implements Choreographer.FrameCallback {
         float boxW = Math.max(1f, nativeBox.width());
         float boxH = Math.max(1f, nativeBox.height());
 
-        cardLeft = folder.getLeft() + folder.getTranslationX() + nativeBox.left;
-        cardTop = folder.getTop() + folder.getTranslationY() + nativeBox.top;
+        anchorX = folder.getX() + nativeBox.left;
+        anchorY = folder.getY() + nativeBox.top;
+        if (!mounted) {
+            cardLeft = leftSpr[0] = anchorX;
+            cardTop = topSpr[0] = anchorY;
+            leftSpr[1] = topSpr[1] = 0;
+        }
         // Stretch from the exact left/top edge of cell 0's icon preview to the exact right/bottom of cell (sx-1, sy-1).
         targetW = (sx - 1) * (cellW + gapX) + boxW;
         targetH = (sy - 1) * (cellH + gapY) + boxH;
@@ -467,6 +474,7 @@ final class FolderHost implements Choreographer.FrameCallback {
         boolean dark = (ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
             == Configuration.UI_MODE_NIGHT_YES;
         boolean glassOn = "1".equals(TuneStore.current.get("icehome_folder_glass_on"));
+        if (dark != lastBlurDark || glassOn != lastBlurGlass) lastBlurW = -1;
         lastBlurDark = dark;
         lastBlurGlass = glassOn;
         if (bgBlurView != null) {
@@ -483,8 +491,7 @@ final class FolderHost implements Choreographer.FrameCallback {
                 bgBlurView.getOverlay().remove(customGlass);
                 customGlass = null;
             }
-            // Native Xiaomi FolderIcon blur is applied in syncCardBlur() once bgBlurView has measured bounds.
-            lastBlurW = -1;
+
         }
         cardView.invalidateOutline();
         cardView.setElevation(dragging ? dp(ctx, 12f) : 0f);
@@ -492,7 +499,8 @@ final class FolderHost implements Choreographer.FrameCallback {
 
     private void syncCardBlur(Context ctx, int cw, int ch) {
         if (bgBlurView == null || cw <= 0 || ch <= 0) return;
-        if (cw == lastBlurW && ch == lastBlurH && Math.abs(cardRadius - lastBlurCorner) < 0.5f) return;
+        if (lastBlurW > 0 && (!lastBlurGlass || (cw == lastBlurW && ch == lastBlurH))
+                && Math.abs(cardRadius - lastBlurCorner) < 0.5f) return;
         lastBlurW = cw;
         lastBlurH = ch;
         lastBlurCorner = cardRadius;
@@ -594,9 +602,18 @@ final class FolderHost implements Choreographer.FrameCallback {
             if (titleView != null && t != null) titleView.setText(t);
         } catch (Throwable ignored) {}
 
-        if (contents.size() == lastInfoCount && shownSize == lastInfoSize && !tiles.isEmpty()) {
+        int hash = 31 * Math.round(targetW) + Math.round(targetH);
+        hash = hash * 31 + folder.getResources().getConfiguration().uiMode;
+        int previewCount = Math.min(contents.size(), FreeGridMath.capacity(shownSize) + 3);
+        for (int i = 0; i < previewCount; i++) {
+            Object item = contents.get(i);
+            hash = 31 * hash + System.identityHashCode(item);
+            hash = 31 * hash + Long.hashCode(GridEditor.readLong(item, "id", -1));
+        }
+        if (lastPreviewHash == hash && contents.size() == lastInfoCount && shownSize == lastInfoSize && !tiles.isEmpty()) {
             return;
         }
+        lastPreviewHash = hash;
         lastInfoCount = contents.size();
         lastInfoSize = shownSize;
 
@@ -701,6 +718,11 @@ final class FolderHost implements Choreographer.FrameCallback {
         View folder = folderRef.get();
         if (!mounted || page == null || folder == null || cardView == null) return;
 
+        if (dragging) {
+            boolean nativeSize = previewSize <= FreeGridMath.SIZE_1X1;
+            cardView.setAlpha(nativeSize ? 0f : 1f);
+            folder.setAlpha(nativeSize ? savedFolderAlpha : 0f);
+        } else cardView.setAlpha(1f);
         int cw = Math.max(1, Math.round(wSpr[0]));
         int ch = Math.max(1, Math.round(hSpr[0]));
         int cl = Math.round(cardLeft);
@@ -709,7 +731,7 @@ final class FolderHost implements Choreographer.FrameCallback {
         cardView.measure(View.MeasureSpec.makeMeasureSpec(cw, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(ch, View.MeasureSpec.EXACTLY));
         cardView.layout(cl, ct, cl + cw, ct + ch);
-        if (bgBlurView != null) {
+        if (bgBlurView != null && cardView.getAlpha() > 0f) {
             bgBlurView.measure(View.MeasureSpec.makeMeasureSpec(cw, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(ch, View.MeasureSpec.EXACTLY));
             bgBlurView.layout(0, 0, cw, ch);
@@ -721,7 +743,7 @@ final class FolderHost implements Choreographer.FrameCallback {
             int sz = Math.max(0, Math.round(t.sz[0]));
             int l = Math.round(t.cx[0] - sz * 0.5f);
             int top = Math.round(t.cy[0] - sz * 0.5f);
-            t.view.measure(View.MeasureSpec.makeMeasureSpec(sz, View.MeasureSpec.EXACTLY),
+            if (t.view.getMeasuredWidth() != sz || t.view.isLayoutRequested()) t.view.measure(View.MeasureSpec.makeMeasureSpec(sz, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(sz, View.MeasureSpec.EXACTLY));
             t.view.layout(l, top, l + sz, top + sz);
             t.view.setAlpha(Math.max(0f, Math.min(1f, t.alpha[0])));
@@ -758,7 +780,8 @@ final class FolderHost implements Choreographer.FrameCallback {
         }
 
         if (chromeOverlay != null) {
-            chromeOverlay.measure(View.MeasureSpec.makeMeasureSpec(page.getWidth(), View.MeasureSpec.EXACTLY),
+            if (chromeOverlay.getMeasuredWidth() != page.getWidth() || chromeOverlay.getMeasuredHeight() != page.getHeight())
+                chromeOverlay.measure(View.MeasureSpec.makeMeasureSpec(page.getWidth(), View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(page.getHeight(), View.MeasureSpec.EXACTLY));
             chromeOverlay.layout(0, 0, page.getWidth(), page.getHeight());
             chromeOverlay.invalidate();
@@ -789,6 +812,10 @@ final class FolderHost implements Choreographer.FrameCallback {
         lastNs = frameTimeNanos;
 
         boolean rest = true;
+        rest &= FreeGridMath.springStep(leftSpr, anchorX, FreeGridMath.FOLDER_RESPONSE, FreeGridMath.FOLDER_DAMPING, dt);
+        rest &= FreeGridMath.springStep(topSpr, anchorY, FreeGridMath.FOLDER_RESPONSE, FreeGridMath.FOLDER_DAMPING, dt);
+        cardLeft = leftSpr[0];
+        cardTop = topSpr[0];
         rest &= FreeGridMath.springStep(wSpr, targetW + pullW, FreeGridMath.FOLDER_RESPONSE, FreeGridMath.FOLDER_DAMPING, dt);
         rest &= FreeGridMath.springStep(hSpr, targetH + pullH, FreeGridMath.FOLDER_RESPONSE, FreeGridMath.FOLDER_DAMPING, dt);
 
@@ -801,7 +828,7 @@ final class FolderHost implements Choreographer.FrameCallback {
         }
 
         layoutAll();
-        if (!rest || dragging) Choreographer.getInstance().postFrameCallback(this);
+        if (!rest) Choreographer.getInstance().postFrameCallback(this);
         else springRunning = false;
     }
 
@@ -814,7 +841,7 @@ final class FolderHost implements Choreographer.FrameCallback {
     }
 
     private void mute(View folder) {
-        if (muted) return;
+        if (muted) { if (folder.getAlpha() != 0f) folder.setAlpha(0f); return; }
         savedFolderAlpha = folder.getAlpha() > 0.05f ? folder.getAlpha() : 1f;
         folder.setAlpha(0f);
         muted = true;
@@ -872,14 +899,12 @@ final class FolderHost implements Choreographer.FrameCallback {
         return v * ctx.getResources().getDisplayMetrics().density;
     }
 
-    /** Minimal HyperOS 4 curved corner arc handle (┛) + dashed ghost outline during resize drag. */
+    /** Resize grip and the snapped bounds, in the same coordinate space as the preview. */
     private final class ChromeOverlay extends View {
         private final Paint ghostFill = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint ghostStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint arcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint pillFill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint pillText = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF rc = new RectF(), arcRect = new RectF(), pill = new RectF();
+        private final RectF rc = new RectF(), arcRect = new RectF();
 
         ChromeOverlay(Context ctx) {
             super(ctx);
@@ -887,8 +912,6 @@ final class FolderHost implements Choreographer.FrameCallback {
             arcPaint.setStyle(Paint.Style.STROKE);
             arcPaint.setStrokeCap(Paint.Cap.ROUND);
             arcPaint.setShadowLayer(dp(ctx, 3f), 0f, dp(ctx, 1f), 0x66000000);
-            pillText.setTextAlign(Paint.Align.CENTER);
-            pillText.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         }
 
         @Override protected void onDraw(Canvas c) {
@@ -898,25 +921,13 @@ final class FolderHost implements Choreographer.FrameCallback {
             float bottom = cardTop + hSpr[0];
 
             if (dragging) {
-                rc.set(cardLeft, cardTop, cardLeft + ghostW, cardTop + ghostH);
+                rc.set(anchorX, anchorY, anchorX + ghostW, anchorY + ghostH);
                 ghostFill.setColor(0x1EFFFFFF);
-                ghostStroke.setColor(0xB8FFFFFF);
+                ghostStroke.setColor(0x68FFFFFF);
                 ghostStroke.setStrokeWidth(dp(ctx, 1.5f));
-                ghostStroke.setPathEffect(new DashPathEffect(new float[]{dp(ctx, 7f), dp(ctx, 5f)}, 0f));
                 c.drawRoundRect(rc, cardRadius, cardRadius, ghostFill);
                 c.drawRoundRect(rc, cardRadius, cardRadius, ghostStroke);
 
-                int ps = previewSize >= 0 ? previewSize : size;
-                String lbl = FreeGridMath.spanX(ps) + " × " + FreeGridMath.spanY(ps);
-                pillText.setTextSize(dp(ctx, 11.5f));
-                float pw = pillText.measureText(lbl) + dp(ctx, 18f);
-                float ph = dp(ctx, 22f);
-                float pt = Math.max(dp(ctx, 2f), cardTop - ph - dp(ctx, 8f));
-                pill.set(cardLeft, pt, cardLeft + pw, pt + ph);
-                pillFill.setColor(0x881A1D23);
-                c.drawRoundRect(pill, ph * 0.5f, ph * 0.5f, pillFill);
-                pillText.setColor(Color.WHITE);
-                c.drawText(lbl, pill.centerX(), pill.centerY() - (pillText.ascent() + pillText.descent()) * 0.5f, pillText);
             }
 
             if (editing || dragging) {

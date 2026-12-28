@@ -32,81 +32,28 @@ final class ClockLayer extends Drawable implements ViewTreeObserver.OnPreDrawLis
     private final LivingMotion room=new LivingMotion();
     private final RenderNode entry=new RenderNode("HyperMorphClock");
     private final PowerManager pm;
-    private boolean asleep,batterySaver,present,dozing,dreaming;
-    private float dozeAmount;
+    private boolean batterySaver,present;
     private long motionStart;
     private float reveal,phase;
     private float pendingPressure,pendingBottom=Float.MAX_VALUE;
     private int lastHeight;
-    static boolean isAodState(boolean dozing,boolean dreaming,float dozeAmount){
-        return dozing || dreaming || dozeAmount>0.01f;
-    }
-    static boolean isAwake(boolean interactive,boolean dozing,boolean dreaming){
-        return interactive && !dozing && !dreaming;
-    }
-    private boolean isAod(){return isAodState(dozing,dreaming,dozeAmount);}
     private boolean motionAllowed(){
-        return !asleep && !isAod() && !batterySaver && !hook.effects().getBoolean("motionPaused") &&
+        return hook.awake() && !batterySaver && !hook.effects().getBoolean("motionPaused") &&
             android.animation.ValueAnimator.areAnimatorsEnabled();
     }
     private void stopVisuals(){
         motionStart=0;pressed=0;swallow=false;
         tilt.stop();entry.discardDisplayList();room.reset();backdrop.clear();
     }
-    private void enterAod(){
-        asleep=true;stopVisuals();restore();invalidateSelf();
+    void screenChanged(boolean awake){
+        if(awake){
+            present=false;tick=-1;dial.resetTime();motion(false);
+        }else{
+            stopVisuals();restore();
+            dial.mask.pose(0,0,1);
+            clock=front=null;
+        }
         if(root!=null)root.invalidate();
-    }
-    private void runMain(Runnable task){
-        if(Looper.myLooper()==Looper.getMainLooper())task.run();
-        else main.post(task);
-    }
-    void setDozing(boolean value){
-        runMain(()->{
-            if(dozing==value)return;
-            dozing=value;
-            if(value){
-                enterAod();
-            }else{
-                dozeAmount=0f;
-                boolean awake=isAwake(pm.isInteractive(),false,dreaming);
-                asleep=!awake;
-                if(awake)motion(false);
-                invalidateSelf();
-                if(root!=null)root.invalidate();
-            }
-        });
-    }
-    void setDreaming(boolean value){
-        runMain(()->{
-            if(dreaming==value)return;
-            dreaming=value;
-            if(value){
-                enterAod();
-            }else{
-                boolean awake=isAwake(pm.isInteractive(),dozing,false);
-                asleep=!awake;
-                if(awake)motion(false);
-                invalidateSelf();
-                if(root!=null)root.invalidate();
-            }
-        });
-    }
-    void setDozeAmount(float amount){
-        runMain(()->{
-            boolean wasAod=isAod();
-            dozeAmount=amount;
-            boolean nowAod=isAod();
-            if(nowAod && !wasAod){
-                enterAod();
-            }else if(!nowAod && wasAod){
-                boolean awake=isAwake(pm.isInteractive(),dozing,dreaming);
-                asleep=!awake;
-                if(awake)motion(false);
-                invalidateSelf();
-                if(root!=null)root.invalidate();
-            }
-        });
     }
     private boolean exiting;
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -124,30 +71,21 @@ final class ClockLayer extends Drawable implements ViewTreeObserver.OnPreDrawLis
         this.hook=hook;this.app=app;this.worker=worker;
         tilt=new TiltController(app,backdrop);
         pm=app.getSystemService(PowerManager.class);
-        asleep=!pm.isInteractive();batterySaver=pm.isPowerSaveMode();
+        batterySaver=pm.isPowerSaveMode();
         present=!app.getSystemService(KeyguardManager.class).isKeyguardLocked();
         IntentFilter f=new IntentFilter(Intent.ACTION_TIME_TICK);
         for(String a:new String[]{Intent.ACTION_TIME_CHANGED,Intent.ACTION_TIMEZONE_CHANGED,Intent.ACTION_BATTERY_CHANGED,
-            Intent.ACTION_SCREEN_ON,Intent.ACTION_SCREEN_OFF,Intent.ACTION_USER_PRESENT,PowerManager.ACTION_POWER_SAVE_MODE_CHANGED,Intent.ACTION_WALLPAPER_CHANGED,AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED,
+            Intent.ACTION_USER_PRESENT,PowerManager.ACTION_POWER_SAVE_MODE_CHANGED,Intent.ACTION_WALLPAPER_CHANGED,AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED,
             "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED","android.bluetooth.device.action.ACL_DISCONNECTED"})f.addAction(a);
         app.registerReceiver(new BroadcastReceiver(){
             public void onReceive(Context c,Intent i){
                 String action=i.getAction();
-                if(Intent.ACTION_SCREEN_ON.equals(action)){
-                    // AMOLED AOD fires ACTION_SCREEN_ON while policy=DOZE; only wake when interactive and not dozing.
-                    boolean awake=isAwake(pm.isInteractive(),dozing,dreaming);
-                    asleep=!awake;present=false;
-                    if(awake)motion(false);else stopVisuals();
-                }
                 if(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED.equals(action)){
                     batterySaver=pm.isPowerSaveMode();
                     if(batterySaver){tilt.stop();motionStart=0;}
                 }
                 if(Intent.ACTION_USER_PRESENT.equals(action)){
                     present=true;tilt.stop();
-                }
-                if(Intent.ACTION_SCREEN_OFF.equals(action)){
-                    asleep=true;stopVisuals();
                 }
                 if(Intent.ACTION_BATTERY_CHANGED.equals(action)){
                     data[1]=""+Math.max(0,i.getIntExtra("level",0)*100/Math.max(1,i.getIntExtra("scale",100)));
@@ -186,7 +124,7 @@ final class ClockLayer extends Drawable implements ViewTreeObserver.OnPreDrawLis
         if(root!=null)root.invalidate();
     }
     private void loadWallpaper(){
-        if(requested)return;
+        if(requested || !hook.awake())return;
         requested=true;
         int token=++generation;
         worker.post(()->{
@@ -285,7 +223,11 @@ final class ClockLayer extends Drawable implements ViewTreeObserver.OnPreDrawLis
             if(v.getAlpha()!=0){hidden.put(v,v.getAlpha());v.setAlpha(0);}
         }
     }
-    void compact(float value,float bottom,float media,int color,float free,float expanded){
+    private boolean followStack;
+    void compact(float value,float bottom,float media,int color,float free,float expanded,boolean moving){
+        // A drag or release already supplies interpolated positions. Starting another
+        // spring on each of those frames makes the clock trail the top card.
+        followStack=moving;
         Bundle b=hook.effects();
         if(b.getInt("responsive",1)!=0 && b.getBoolean("immersive")){
             if(media<Float.MAX_VALUE)value=Math.max(value,.57f);
@@ -300,11 +242,6 @@ final class ClockLayer extends Drawable implements ViewTreeObserver.OnPreDrawLis
         }
     }
     private void scene(Bundle b){
-        boolean aod=isAod();
-        if(aod || asleep){
-            tilt.stop();backdrop.clear();dial.mask.pose(0,0,1);
-            return;
-        }
         boolean live=b.getBoolean("immersive") && b.getBoolean("dial") && !broken;
         boolean visible=live && !present && host!=null && host.isShown() &&
                 host.getWindowVisibility()==View.VISIBLE;
@@ -336,26 +273,30 @@ final class ClockLayer extends Drawable implements ViewTreeObserver.OnPreDrawLis
     }
     public boolean onPreDraw(){
         try{
+            // Nothing may reattach or mute Xiaomi's children during a doze pulse.
+            if(!hook.awake()){
+                if(host!=null || !hidden.isEmpty())restore();
+                return true;
+            }
             Bundle b=hook.effects();
             if(!backdropFailed)try{
                 if(root!=null)scene(dial.orientation.get(b,root.getWidth(),root.getHeight()));
             }catch(Throwable t){backdropFailed=true;tilt.stop();backdrop.clear();XposedBridge.log(t);}
             if(broken||!b.getBoolean("dial")){if(host!=null)restore();return true;}
-            // Restore stock clock children during AOD so Xiaomi's native AOD clock shows on black.
-            if(isAod()){if(host!=null || !hidden.isEmpty())restore();return true;}
             if(clock==null || !clock.isAttachedToWindow()){
                 restore();
-                clock=(ViewGroup)lookup("miui_keyguard_clock_container");
-                front=(ViewGroup)lookup("miui_keyguard_foreground_clock_container");
+                clock=lookup("miui_keyguard_clock_container") instanceof ViewGroup g?g:null;
+                front=lookup("miui_keyguard_foreground_clock_container") instanceof ViewGroup g?g:null;
             }
-            if(clock==null || !clock.isShown() || clock.getWidth()==0){
+            if(clock==null || !clock.isShown() || clock.getWidth()==0 || clock.getHeight()==0){
+                if(host!=null || !hidden.isEmpty())restore();
                 tilt.stop();return true;
             }
             // A wallpaper-bound mask already clips just the numerals. Draw this
             // composition in front so wallpaper subjects cannot cover the widgets.
             boolean clipped=dial.live || b.getBoolean("immersive") && wallpaper!=null && !b.getString("mask","").isEmpty()
                 && dial.mask.wallpaperId>0 && b.getInt("maskWallpaper",-1)==dial.mask.wallpaperId;
-            ViewGroup target=(!b.getBoolean("depth") || clipped) && front!=null && front.isShown()?front:clock;
+            ViewGroup target=(!b.getBoolean("depth") || clipped) && front!=null && front.isShown() && front.getWidth()>0 && front.getHeight()>0?front:clock;
             if(host!=target){
                 restore();host=target;host.getOverlay().add(this);
                 tick=-1;
@@ -449,7 +390,7 @@ final class ClockLayer extends Drawable implements ViewTreeObserver.OnPreDrawLis
         pressed=0;
     }
     boolean watch(View window,MotionEvent e){
-        if(root!=window || host==null)return false;
+        if(root!=window || host==null || !hook.awake())return false;
         int action=e.getActionMasked();
         if(action==MotionEvent.ACTION_DOWN){pressed=0;swallow=false;root.removeCallbacks(openShortcut);}
         if(swallow){
@@ -476,14 +417,14 @@ final class ClockLayer extends Drawable implements ViewTreeObserver.OnPreDrawLis
     @Override public void draw(Canvas canvas){
         int save=canvas.save();
         try{
-            if(host==null || isAod())return;
+            if(host==null || !hook.awake())return;
             int w=getBounds().width(),h=getBounds().height();
             Bundle b=hook.effects();
             actions.draw(canvas,app,b,w,h);
             boolean dynamic=b.getInt("responsive",1)==1 && b.getBoolean("immersive");
             if(h!=lastHeight){room.reset();lastHeight=h;}
             long now=SystemClock.uptimeMillis();
-            room.set(Math.min(h,pendingBottom),pendingPressure,now,dynamic && motionAllowed());
+            room.set(Math.min(h,pendingBottom),pendingPressure,now,dynamic && !followStack && motionAllowed());
             boolean changing=room.sample(now);
             compact=room.amount;limit=room.space;
             if(motionStart>0 || changing){

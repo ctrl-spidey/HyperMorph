@@ -66,6 +66,10 @@ final class DialLayout {
             float below=Math.max(clockBottom+edge*1.6f,h*.631f);
             top=y>=0?minY+rangeY*y/1000f:wide?minY:Math.min(minY+rangeY,below);
         }
+        float clockScale(float pivot,float glyphBottom,float fixed,float gap){
+            if(glyphBottom<=pivot)return 1;
+            return Math.max(0,Math.min(1,(top-gap-fixed-pivot)/(glyphBottom-pivot)));
+        }
         int position(float origin,boolean horizontal){
             float range=horizontal?rangeX:rangeY;
             return range<=0?0:Math.max(0,Math.min(1000,Math.round(1000*(origin-(horizontal?minX:minY))/range)));

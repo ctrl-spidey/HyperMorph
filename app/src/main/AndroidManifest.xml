@@ -24,7 +24,7 @@
  </queries>
  <application android:label="HyperMorph" android:icon="@drawable/icon" android:allowBackup="false" android:theme="@style/HyperMorphTheme">
   <meta-data android:name="xposedmodule" android:value="true"/>
-  <meta-data android:name="xposeddescription" android:value="Lock screen stacks and notification shade effects for HyperOS 3 tablets"/>
+  <meta-data android:name="xposeddescription" android:value="Lock screen and notification effects for HyperOS phones and tablets"/>
   <meta-data android:name="xposedminversion" android:value="82"/>
   <meta-data android:name="xposedscope" android:resource="@array/scope"/>
   <activity android:name=".ShortcutActivity" android:exported="true" android:permission="android.permission.STATUS_BAR_SERVICE" android:showWhenLocked="true" android:excludeFromRecents="true" android:taskAffinity="dev.spider.hypermorph.shortcut" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>

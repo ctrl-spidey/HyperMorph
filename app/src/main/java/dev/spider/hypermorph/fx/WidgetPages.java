@@ -28,7 +28,7 @@ import android.widget.Toast;
 import dev.spider.hypermorph.fx.xp.XposedHelpers;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.List;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Map;
@@ -44,8 +44,15 @@ import static dev.spider.hypermorph.fx.GridEditor.prefs;
 final class WidgetPages implements Choreographer.FrameCallback {
     final WeakReference<View> anchor;
     final String key;
-    final ArrayList<Integer> ids = new ArrayList<>();
-    final Map<Integer, Bitmap> thumbs = new HashMap<>();
+    final StackOrder order;
+    private final Map<Long, WeakReference<View>> linked = new HashMap<>();
+    private final List<Long> visible = new ArrayList<>();
+    private WeakReference<ViewGroup> overlayParent = new WeakReference<>(null);
+    private final View.OnAttachStateChangeListener listener = new View.OnAttachStateChangeListener() {
+        public void onViewAttachedToWindow(View view) { refresh(); }
+        public void onViewDetachedFromWindow(View view) { hide(); restoreMembers(); }
+    };
+    final Map<Long, Bitmap> thumbs = new HashMap<>();
     final int hostId;
     int index;
     boolean active;
@@ -64,7 +71,11 @@ final class WidgetPages implements Choreographer.FrameCallback {
     private int pendingStep;
     private boolean animating, swapCommit;
     private long lastNs, dotsVisibleUntil;
-    private float lastDragDy;
+    private float lastDragDx, lastDragDy;
+    private int lastBlur;
+    private long displayed;
+    private boolean transformApplied;
+    private final Runnable fade = () -> { if (deckOverlay != null) deckOverlay.invalidateSelf(); };
 
     static int hostFor(long id) {
         return 0x48000000 | ((int) id & 0x00ffffff);
@@ -72,35 +83,141 @@ final class WidgetPages implements Choreographer.FrameCallback {
 
     static void deleted(Context context, long id) {
         String key = "widget_" + id;
-        if (!prefs.contains(key)) return;
-        try {
-            AppWidgetHost owner = new AppWidgetHost(context, hostFor(id));
-            for (String part : prefs.getString(key, "").split(",")) {
-                if (part.isEmpty()) continue;
-                try { owner.deleteAppWidgetId(Integer.parseInt(part)); } catch (NumberFormatException ignored) {}
-            }
-            prefs.edit().remove(key).remove(key + "_page").apply();
-        } catch (Throwable t) {
-            Log.e("Widget cleanup", t);
+        for (GridEditor.Slot slot : new ArrayList<>(GridEditor.slots.values())) {
+            WidgetPages group = slot.stack;
+            if (group == null) continue;
+            if (key.equals(slot.key)) {
+                group.release();
+                slot.stack = null;
+            } else if (group.order.members.contains(~id)) group.remove(~id);
         }
+        if (!prefs.contains(key)) return;
+        AppWidgetHost owner = new AppWidgetHost(context, hostFor(id));
+        StackOrder stored = load(key);
+        for (long member : stored.members) {
+            if (member > 0) {
+                try { owner.deleteAppWidgetId((int)member); }
+                catch (Throwable t) { Log.e("Widget cleanup", t); }
+            }
+        }
+        clear(key, prefs.edit()).apply();
+    }
+
+    private static StackOrder load(String key) {
+        return new StackOrder(prefs.getString(key+"_order", prefs.getString(key, "")),
+            prefs.getInt(key+"_page", 0), prefs.getLong(key+"_top", Long.MIN_VALUE));
+    }
+
+    private static SharedPreferences.Editor clear(String key, SharedPreferences.Editor editor) {
+        return editor.remove(key).remove(key+"_page").remove(key+"_order").remove(key+"_top");
     }
 
     WidgetPages(View v, String name) {
         anchor = new WeakReference<>(v);
         key = name;
         hostId = hostFor(Long.parseLong(name.substring(7)));
-        for (String value : prefs.getString(key, "").split(",")) {
-            if (value.isEmpty()) continue;
-            try { ids.add(Integer.parseInt(value)); } catch (NumberFormatException ignored) {}
-        }
-        index = Math.min(ids.size(), Math.max(0, prefs.getInt(key + "_page", 0)));
-        v.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            public void onViewAttachedToWindow(View view) { refresh(); }
-            public void onViewDetachedFromWindow(View view) { hide(); }
-        });
+        order = load(key);
+        for (long id : order.members) if (id >= 0) visible.add(id);
+        index = Math.max(0, visible.indexOf(order.top));
+        v.addOnAttachStateChangeListener(listener);
     }
 
-    int count() { return ids.size() + 1; }
+    static boolean compatible(View from, View to) {
+        Object a = from.getTag(), b = to.getTag();
+        if (a == null || b == null || a == b || GridEditor.readLong(a,"id",-1) < 0 ||
+                GridEditor.readLong(a,"id",-1) == GridEditor.readLong(b,"id",-1)) return false;
+        return FreeGridMath.canStack(GridEditor.readInt(a,"spanX",0), GridEditor.readInt(a,"spanY",0),
+                GridEditor.readInt(b,"spanX",0), GridEditor.readInt(b,"spanY",0));
+    }
+
+    boolean canLink(View source) {
+        GridEditor.Slot slot = GridEditor.slots.get(source);
+        View v = anchor.get();
+        long id = GridEditor.readLong(source.getTag(),"id",-1);
+        return v != null && id >= 0 && slot != null && !slot.folder && !slot.member
+                && !prefs.contains(slot.key) && order.members.size() < FreeGridMath.STACK_LIMIT
+                && !order.members.contains(~id) && compatible(source, v)
+                && widgetContainer(v) != null && widgetContainer(source) != null;
+    }
+
+    void link(View source) {
+        if (!canLink(source)) return;
+        long id = ~GridEditor.readLong(source.getTag(),"id",-1);
+        if (!order.add(id)) return;
+        hide();
+        captureThumb(id, widgetContainer(source));
+        dotsVisibleUntil = android.os.SystemClock.uptimeMillis() + 1450L;
+        save();
+        source.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+    }
+
+    private View member(long id) {
+        WeakReference<View> ref = linked.get(id);
+        return ref == null ? null : ref.get();
+    }
+
+    View front() {
+        View child = member(displayed);
+        return child == null ? anchor.get() : child;
+    }
+
+    private static void setShown(View v, boolean show) {
+        if (v == null || v.getVisibility() == View.GONE || (v.getVisibility() == View.VISIBLE) == show) return;
+        v.setVisibility(show ? View.VISIBLE : View.INVISIBLE);
+        try { XposedHelpers.callMethod(v, show ? "onVisible" : "onInvisible"); }
+        catch (Throwable ignored) {}
+    }
+
+    private void restore(long id) {
+        View child = member(id);
+        linked.remove(id);
+        if (child == null) return;
+        GridEditor.Slot slot = GridEditor.slots.get(child);
+        if (slot != null) slot.member = false;
+        child.setTranslationX(0f);
+        child.setTranslationY(0f);
+        setShown(child, true);
+    }
+
+    private void restoreMembers() {
+        if (linked.isEmpty()) return;
+        for (long id : new ArrayList<>(linked.keySet())) restore(id);
+        setShown(anchor.get(), true);
+    }
+
+    // Keep Home's original host objects and IDs. Membership is resolved after every
+    // rebind, and missing members remain standalone until their page is ready.
+    void resolve(ViewGroup page) {
+        View v = anchor.get();
+        if (v == null) return;
+        visible.clear();
+        for (long id : order.members) {
+            if (id >= 0) { visible.add(id); continue; }
+            View match = null;
+            for (int i = 0; i < page.getChildCount(); i++) {
+                View candidate = page.getChildAt(i);
+                GridEditor.Slot slot = GridEditor.slots.get(candidate);
+                if (slot == null || slot.folder || slot.member || candidate.getVisibility() == View.GONE
+                        || prefs.contains(slot.key) || GridEditor.readLong(candidate.getTag(),"id",-1) != ~id) continue;
+                if (compatible(candidate, v)) match = candidate;
+                break;
+            }
+            if (member(id) != match) {
+                if (active && displayed == id) hide();
+                restore(id);
+                if (match != null) linked.put(id, new WeakReference<>(match));
+            }
+            if (match != null) {
+                GridEditor.slots.get(match).member = true;
+                visible.add(id);
+            }
+        }
+        index = visible.indexOf(order.top);
+        if (index < 0) index = visible.indexOf(0L);
+        if (active && displayed != visible.get(index)) hide();
+    }
+
+    int count() { return visible.size(); }
 
     void refresh() {
         View v = anchor.get();
@@ -109,81 +226,100 @@ final class WidgetPages implements Choreographer.FrameCallback {
 
     void save() {
         SharedPreferences.Editor e = prefs.edit();
-        if (ids.isEmpty()) e.remove(key).remove(key + "_page");
-        else e.putString(key, android.text.TextUtils.join(",", ids)).putInt(key + "_page", index);
+        if (order.members.size() == 1) clear(key, e);
+        else e.putString(key, order.encode(true)).putString(key+"_order", order.encode(false))
+            .putLong(key+"_top", order.top).remove(key+"_page");
         e.apply();
         refresh();
     }
 
+    void release() {
+        hide();
+        restoreMembers();
+        View v = anchor.get();
+        if (v != null) v.removeOnAttachStateChangeListener(listener);
+        thumbs.clear();
+    }
+
     void hide() {
-        active = false;
-        dragging = false;
         stopAnim();
-        AppWidgetHostView page = current.get();
-        current.clear();
-        if (page != null) {
-            captureThumb(index, page);
-            if (page.getParent() instanceof ViewGroup group) {
-                group.removeView(page);
-                if (group.getChildCount() > 0) group.getChildAt(0).setVisibility(View.VISIBLE);
-            }
-        }
+        dragging = preStacking = swapCommit = false;
+        pendingStep = 0;
         View v = anchor.get();
         if (v != null) {
-            resetTransform(v);
-            if (deckMounted && deckOverlay != null && v.getParent() instanceof ViewGroup parent) {
-                parent.getOverlay().remove(deckOverlay);
-                deckMounted = false;
-            }
+            v.removeCallbacks(fade);
+            if (transformApplied) resetTransform(v);
         }
+        AppWidgetHostView page = current.get();
+        current.clear();
+        if (page != null && page.getParent() instanceof ViewGroup group) {
+            captureThumb(displayed, page);
+            group.removeView(page);
+            if (group.getChildCount() > 0) group.getChildAt(0).setVisibility(View.VISIBLE);
+        }
+        if (deckMounted && deckOverlay != null && overlayParent.get() != null)
+            overlayParent.get().getOverlay().remove(deckOverlay);
+        deckMounted = false;
         if (host != null) {
             try { host.stopListening(); } catch (Throwable ignored) {}
             host = null;
         }
+        if (displayed < 0) setShown(v, true);
+        active = false;
+        displayed = 0;
     }
 
-    void show(boolean visible) {
-        if (!visible) { hide(); return; }
-        View v = anchor.get();
-        if (v == null || !v.isAttachedToWindow()) return;
-
-        // Mount subtle diagonal deck peek behind the active card when stacked (>= 2 pages).
-        if (count() > 1 && v.getParent() instanceof ViewGroup parent) {
-            if (deckOverlay == null) deckOverlay = new DeckOverlay();
-            deckOverlay.setBounds(0, 0, parent.getWidth(), parent.getHeight());
-            if (!deckMounted) {
-                parent.getOverlay().add(deckOverlay);
-                deckMounted = true;
-            }
-            deckOverlay.invalidateSelf();
-        } else if (deckMounted && deckOverlay != null && v.getParent() instanceof ViewGroup parent) {
-            parent.getOverlay().remove(deckOverlay);
-            deckMounted = false;
-        }
-
-        if (active) return;
-        active = true;
-        if (index == 0) {
-            captureThumb(0, widgetContainer(v));
+    void show(boolean show) {
+        if (!show || count() < 2) {
+            if (active || deckMounted) hide();
             return;
         }
+        View v = anchor.get();
+        if (v == null || !v.isAttachedToWindow() || !(v.getParent() instanceof ViewGroup parent)) return;
+        if (deckOverlay == null) deckOverlay = new DeckOverlay();
+        deckOverlay.setBounds(0, 0, parent.getWidth(), parent.getHeight());
+        if (!deckMounted) {
+            parent.getOverlay().add(deckOverlay);
+            overlayParent = new WeakReference<>(parent);
+            deckMounted = true;
+        }
+        deckOverlay.invalidateSelf();
+        displayed = visible.get(index);
+        for (long id : linked.keySet()) {
+            View child = member(id);
+            if (child == null) continue;
+            if (id == displayed) {
+                child.setTranslationX(v.getX() - child.getLeft());
+                child.setTranslationY(v.getY() - child.getTop());
+            }
+            setShown(child, id == displayed);
+        }
+        if (!linked.isEmpty()) setShown(v, displayed >= 0);
+        if (active) return;
+        if (dotsVisibleUntil > android.os.SystemClock.uptimeMillis()) {
+            v.removeCallbacks(fade);
+            v.postDelayed(fade, Math.max(1, dotsVisibleUntil-android.os.SystemClock.uptimeMillis()-380L));
+        }
+        active = true;
+        FrameLayout container = widgetContainer(v);
+        if (container == null || container.getChildCount() == 0) { active = false; return; }
+        if (!thumbs.containsKey(0L)) captureThumb(0L, container.getChildAt(0));
+        if (displayed <= 0) return;
         try {
-            FrameLayout container = widgetContainer(v);
-            if (container == null || container.getChildCount() == 0) { active = false; return; }
-            captureThumb(0, container.getChildAt(0));
-            int id = ids.get(index - 1);
+            int id = (int)displayed;
             AppWidgetProviderInfo provider = AppWidgetManager.getInstance(v.getContext()).getAppWidgetInfo(id);
-            if (provider == null) { index = 0; return; }
+            if (provider == null) { order.top = 0; hide(); save(); return; }
             host = new AppWidgetHost(v.getContext().getApplicationContext(), hostId);
             AppWidgetHostView page = host.createView(v.getContext(), id, provider);
             current = new WeakReference<>(page);
             host.startListening();
             container.addView(page, new FrameLayout.LayoutParams(-1, -1));
             container.getChildAt(0).setVisibility(View.INVISIBLE);
-            page.post(() -> captureThumb(index, page));
+            page.post(() -> { if (current.get() == page) captureThumb(id, page); });
         } catch (Throwable t) {
             hide();
-            index = 0;
+            order.top = 0;
+            save();
             Log.e("Widget page", t);
         }
     }
@@ -215,7 +351,7 @@ final class WidgetPages implements Choreographer.FrameCallback {
 
     void cancelDrag() {
         exitPreStack();
-        if (!dragging) return;
+        if (!dragging && !swapCommit) return;
         dragging = false;
         swapCommit = false;
         pendingStep = 0;
@@ -234,17 +370,20 @@ final class WidgetPages implements Choreographer.FrameCallback {
         dragging = true;
         swapCommit = false;
         stopAnim();
-        lastDragDy = 0f;
+        lastDragDx = lastDragDy = 0f;
+        pendingStep = 0;
+        dySpr[1] = scaleSpr[1] = alphaSpr[1] = revealSpr[1] = 0f;
         dotsVisibleUntil = android.os.SystemClock.uptimeMillis() + 1800L;
         if (deckOverlay != null) deckOverlay.invalidateSelf();
     }
 
-    void dragBy(float rawDy) {
+    void dragBy(float rawDx, float rawDy) {
         View v = anchor.get();
         if (v == null || !dragging) return;
+        lastDragDx = rawDx;
         lastDragDy = rawDy;
         float dp = v.getResources().getDisplayMetrics().density;
-        float dragY = FreeGridMath.rubberDrag(rawDy, FreeGridMath.RADIUS_DP * dp);
+        float dragY = FreeGridMath.friction(rawDy, v.getHeight());
         float frac = Math.min(1f, Math.abs(rawDy) / Math.max(1f, v.getHeight() * 0.45f));
         float sc = 1f - (1f - FreeGridMath.DRAG_SCALE) * Math.min(1f, Math.abs(rawDy) / (90f * dp));
         dySpr[0] = dragY;
@@ -262,8 +401,8 @@ final class WidgetPages implements Choreographer.FrameCallback {
         if (v == null) return;
         dragging = false;
         float dp = v.getResources().getDisplayMetrics().density;
-        if (FreeGridMath.shouldCommit(lastDragDy, vyPxPerSec, v.getHeight(), dp)) {
-            int dir = (Math.abs(lastDragDy) > 8f ? lastDragDy : vyPxPerSec) > 0f ? -1 : 1;
+        if (FreeGridMath.flip(lastDragDx, lastDragDy, vyPxPerSec, v.getWidth(), v.getHeight(), dp)) {
+            int dir = lastDragDy > 0f ? -1 : 1;
             swapCommit = true;
             pendingStep = dir;
             targetDy = (dir > 0 ? -1f : 1f) * v.getHeight() * FreeGridMath.SWAP_TRAVEL;
@@ -285,48 +424,13 @@ final class WidgetPages implements Choreographer.FrameCallback {
     }
 
     void turn(int direction) {
+        if (count() < 2) return;
+        order.top = visible.get(Math.floorMod(index + direction, count()));
         hide();
-        index = Math.floorMod(index + direction, count());
-        dotsVisibleUntil = android.os.SystemClock.uptimeMillis() + 1800L;
+        dotsVisibleUntil = android.os.SystemClock.uptimeMillis() + 1450L;
         save();
-    }
-
-    /** Clone/bind a dragged widget into this stack safely. Returns true if stacked. */
-    boolean mergeFrom(Activity a, int sourceWidgetId, AppWidgetProviderInfo info) {
         View v = anchor.get();
-        if (v == null || info == null) return false;
-        if (sourceWidgetId >= 0 && ids.contains(sourceWidgetId)) return false;
-        AppWidgetManager manager = AppWidgetManager.getInstance(a);
-        AppWidgetHost owner = new AppWidgetHost(a, hostId);
-        int newId = -1;
-        try {
-            newId = owner.allocateAppWidgetId();
-            float dp = v.getResources().getDisplayMetrics().density;
-            View box = widgetContainer(v);
-            int bw = Math.round((box != null ? box.getWidth() : v.getWidth()) / dp);
-            int bh = Math.round((box != null ? box.getHeight() : v.getHeight()) / dp);
-            Bundle opts = new Bundle();
-            opts.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, bw);
-            opts.putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, bw);
-            opts.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, bh);
-            opts.putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, bh);
-            if (!manager.bindAppWidgetIdIfAllowed(newId, info.provider, opts)) {
-                owner.deleteAppWidgetId(newId);
-                Toast.makeText(a, "Use + to add this widget to stack", Toast.LENGTH_SHORT).show();
-                return false;
-            }
-            hide();
-            ids.add(newId);
-            index = ids.size();
-            dotsVisibleUntil = android.os.SystemClock.uptimeMillis() + 2000L;
-            v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-            save();
-            return true;
-        } catch (Throwable t) {
-            if (newId != -1) try { owner.deleteAppWidgetId(newId); } catch (Throwable ignored) {}
-            Log.e("Drag-to-stack merge", t);
-            return false;
-        }
+        if (v != null) v.postDelayed(fade, 1070L);
     }
 
     private void startAnim() {
@@ -361,7 +465,7 @@ final class WidgetPages implements Choreographer.FrameCallback {
         applyTransform(v);
         if (deckOverlay != null) deckOverlay.invalidateSelf();
 
-        if (rest) {
+        if (rest || (swapCommit && alphaSpr[0] < 0.035f)) {
             animating = false;
             if (swapCommit && pendingStep != 0) {
                 int step = pendingStep;
@@ -371,9 +475,9 @@ final class WidgetPages implements Choreographer.FrameCallback {
                 turn(step);
                 return;
             }
-            resetTransform(v);
+            if (!preStacking) resetTransform(v);
             if (android.os.SystemClock.uptimeMillis() < dotsVisibleUntil && deckOverlay != null) {
-                v.postDelayed(() -> { if (deckOverlay != null) deckOverlay.invalidateSelf(); }, 1850L);
+                v.postDelayed(fade, Math.max(1L, dotsVisibleUntil - android.os.SystemClock.uptimeMillis() - 380L));
             }
         } else {
             Choreographer.getInstance().postFrameCallback(this);
@@ -381,17 +485,30 @@ final class WidgetPages implements Choreographer.FrameCallback {
     }
 
     private void applyTransform(View v) {
+        View content = widgetContainer(front());
+        if (content == null) return;
+        v = content;
+        transformApplied = true;
         v.setTranslationY(dySpr[0]);
         v.setScaleX(scaleSpr[0]);
         v.setScaleY(scaleSpr[0]);
         v.setAlpha(Math.max(0f, Math.min(1f, alphaSpr[0])));
         if (Build.VERSION.SDK_INT >= 31) {
             float r = blurDp * Math.max(0f, Math.min(1f, 1f - alphaSpr[0]));
-            v.setRenderEffect(r >= 1f ? RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP) : null);
+            int radius = Math.round(r);
+            if (radius != lastBlur) {
+                lastBlur = radius;
+                v.setRenderEffect(radius > 0 ? RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP) : null);
+            }
         }
     }
 
     private void resetTransform(View v) {
+        View content = widgetContainer(front());
+        if (content != null) v = content;
+        else return;
+        transformApplied = false;
+        lastBlur = 0;
         v.setTranslationY(0f);
         v.setScaleX(1f);
         v.setScaleY(1f);
@@ -404,7 +521,7 @@ final class WidgetPages implements Choreographer.FrameCallback {
         blurDp = 0f;
     }
 
-    private void captureThumb(int pageIdx, View target) {
+    private void captureThumb(long pageIdx, View target) {
         if (target == null || target.getWidth() <= 0 || target.getHeight() <= 0) return;
         try {
             int maxDim = 220;
@@ -415,8 +532,7 @@ final class WidgetPages implements Choreographer.FrameCallback {
             Canvas c = new Canvas(bmp);
             c.scale(scale, scale);
             target.draw(c);
-            Bitmap old = thumbs.put(pageIdx, bmp);
-            if (old != null && old != bmp && !old.isRecycled()) old.recycle();
+            thumbs.put(pageIdx, bmp);
         } catch (Throwable ignored) {}
     }
 
@@ -436,80 +552,69 @@ final class WidgetPages implements Choreographer.FrameCallback {
         return (name == null ? info.provider.getPackageName() : name);
     }
 
-    void menu(Activity a) {
-        AppWidgetManager manager = AppWidgetManager.getInstance(a);
-        int total = count();
-        String[] titles = new String[total];
-        String[] sizes = new String[total];
-        Bitmap[] previews = new Bitmap[total];
-        titles[0] = "Original widget";
+    private void remove(long id) {
+        if (id == 0 || !order.members.contains(id)) return;
         View v = anchor.get();
-        sizes[0] = v == null ? "Home widget" : v.getWidth() + " × " + v.getHeight() + " px";
-        previews[0] = thumbs.get(0);
-        for (int i = 0; i < ids.size(); i++) {
-            AppWidgetProviderInfo info = manager.getAppWidgetInfo(ids.get(i));
-            titles[i + 1] = label(a, info);
-            sizes[i + 1] = info == null ? "Removed" : info.minWidth + " × " + info.minHeight + " px";
-            previews[i + 1] = thumbs.get(i + 1);
+        hide();
+        if (id < 0) restore(id);
+        else if (v != null) {
+            try { new AppWidgetHost(v.getContext(), hostId).deleteAppWidgetId((int)id); }
+            catch (Throwable t) { Log.e("Widget removal", t); refresh(); return; }
         }
-        GridUi.stackExpandLayer(a, index, titles, sizes, previews,
+        order.remove(id);
+        thumbs.remove(id);
+        save();
+    }
+
+    private String nativeLabel(Activity a, View v) {
+        if (v == null) return "";
+        Object tag = v.getTag();
+        int id = GridEditor.readInt(tag, "appWidgetId", -1);
+        if (id >= 0) {
+            AppWidgetProviderInfo info = AppWidgetManager.getInstance(a).getAppWidgetInfo(id);
+            if (info != null) return label(a, info);
+        }
+        try {
+            Object title = XposedHelpers.callMethod(tag, "getTitle");
+            if (title instanceof CharSequence t && t.length() > 0) return t.toString();
+        } catch (Throwable ignored) {}
+        return "Widget";
+    }
+
+    void menu(Activity a) {
+        if (count() == 1) { pick(a); return; }
+        AppWidgetManager manager = AppWidgetManager.getInstance(a);
+        List<Long> pages = new ArrayList<>(visible);
+        String[] titles = new String[pages.size()];
+        Bitmap[] previews = new Bitmap[pages.size()];
+        for (int i = 0; i < pages.size(); i++) {
+            long id = pages.get(i);
+            View nativeView = id == 0 ? anchor.get() : member(id);
+            titles[i] = id > 0 ? label(a, manager.getAppWidgetInfo((int)id)) : nativeLabel(a, nativeView);
+            if (id <= 0) {
+                FrameLayout container = widgetContainer(nativeView);
+                if (container != null && container.getChildCount() > 0) captureThumb(id, container.getChildAt(0));
+            } else if (id == displayed) captureThumb(id, current.get());
+            previews[i] = thumbs.get(id);
+        }
+        GridUi.stackExpandLayer(a, index, titles, pages.indexOf(0L), previews,
             selected -> {
+                if (!order.members.contains(pages.get(selected))) return;
                 hide();
-                index = selected;
-                dotsVisibleUntil = android.os.SystemClock.uptimeMillis() + 1800L;
+                order.top = pages.get(selected);
                 save();
             },
-            (pos, delta) -> {
-                hide();
-                int to = Math.max(0, Math.min(ids.size() - 1, pos + delta));
-                Collections.swap(ids, pos, to);
-                Bitmap bA = thumbs.remove(pos + 1);
-                Bitmap bB = thumbs.remove(to + 1);
-                if (bB != null) thumbs.put(pos + 1, bB);
-                if (bA != null) thumbs.put(to + 1, bA);
-                index = to + 1;
-                dotsVisibleUntil = android.os.SystemClock.uptimeMillis() + 1800L;
+            (from, to) -> {
+                order.move(order.members.indexOf(pages.get(from)), order.members.indexOf(pages.get(to)));
                 save();
             },
-            pos -> {
-                hide();
-                int id = ids.get(pos);
-                try { new AppWidgetHost(a, hostId).deleteAppWidgetId(id); }
-                catch (Throwable t) { Log.e("Widget removal", t); refresh(); return; }
-                ids.remove(pos);
-                int rmKey = pos + 1;
-                thumbs.remove(rmKey);
-                for (int k = rmKey + 1; k <= ids.size() + 1; k++) {
-                    Bitmap moved = thumbs.remove(k);
-                    if (moved != null) thumbs.put(k - 1, moved);
-                }
-                if (FreeGridMath.shouldDissolve(count())) {
-                    index = 0;
-                    Toast.makeText(a, "Stack dissolved to standalone widget", Toast.LENGTH_SHORT).show();
-                } else {
-                    index = Math.min(index, ids.size());
-                }
-                dotsVisibleUntil = android.os.SystemClock.uptimeMillis() + 1800L;
-                save();
-            },
-            () -> pick(a),
-            () -> {
-                hide();
-                AppWidgetHost owner = new AppWidgetHost(a, hostId);
-                for (int id : ids) {
-                    try { owner.deleteAppWidgetId(id); } catch (Throwable ignored) {}
-                }
-                ids.clear();
-                thumbs.clear();
-                index = 0;
-                Toast.makeText(a, "Stack dissolved to standalone widget", Toast.LENGTH_SHORT).show();
-                save();
-            });
+            i -> remove(pages.get(i)),
+            order.members.size() < FreeGridMath.STACK_LIMIT ? () -> pick(a) : null);
     }
 
     void pick(Activity a) {
         View v = anchor.get();
-        if (v == null) return;
+        if (v == null || order.members.size() >= FreeGridMath.STACK_LIMIT) return;
         AppWidgetManager manager = AppWidgetManager.getInstance(a);
         ArrayList<AppWidgetProviderInfo> choices = new ArrayList<>();
         for (AppWidgetProviderInfo p : manager.getInstalledProviders()) {
@@ -527,10 +632,20 @@ final class WidgetPages implements Choreographer.FrameCallback {
         String[] subs = new String[choices.size()];
         for (int i = 0; i < choices.size(); i++) {
             names[i] = label(a, choices.get(i));
-            subs[i] = choices.get(i).minWidth + " × " + choices.get(i).minHeight + " px";
+            if (i > 0 && names[i].equals(names[i-1])) {
+                for (int k = i-1; k <= i; k++) {
+                    AppWidgetProviderInfo provider = choices.get(k);
+                    int x = provider.targetCellWidth, y = provider.targetCellHeight;
+                    if (x > 0 && y > 0) subs[k] = x + " × " + y;
+                    else {
+                        float density = a.getResources().getDisplayMetrics().density;
+                        subs[k] = Math.round(provider.minWidth / density) + " × " + Math.round(provider.minHeight / density);
+                    }
+                }
+            }
         }
-        GridUi.sheet(a, "Add widget", "Fits inside this slot", names, subs, -1, -1, i -> {
-            if (!v.isAttachedToWindow()) return;
+        GridUi.sheet(a, "Add widget", null, names, subs, -1, -1, i -> {
+            if (!v.isAttachedToWindow() || order.members.size() >= FreeGridMath.STACK_LIMIT) return;
             AppWidgetHost owner = new AppWidgetHost(a, hostId);
             int id = -1;
             try {
@@ -547,8 +662,7 @@ final class WidgetPages implements Choreographer.FrameCallback {
                 if (!manager.bindAppWidgetIdIfAllowed(id, choices.get(i).provider, b))
                     throw new IllegalStateException("Binding denied");
                 hide();
-                ids.add(id);
-                index = ids.size();
+                if (!order.add(id)) { owner.deleteAppWidgetId(id); refresh(); return; }
                 dotsVisibleUntil = android.os.SystemClock.uptimeMillis() + 1800L;
                 save();
             } catch (Throwable t) {
@@ -581,7 +695,9 @@ final class WidgetPages implements Choreographer.FrameCallback {
             boolean dark = (v.getResources().getConfiguration().uiMode
                 & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
                 == android.content.res.Configuration.UI_MODE_NIGHT_YES;
-            float l = v.getLeft(), t = v.getTop(), w = v.getWidth(), h = v.getHeight();
+            FrameLayout content = widgetContainer(v);
+            if (content == null) return;
+            float l = v.getX()+content.getLeft(), t = v.getY()+content.getTop(), w = content.getWidth(), h = content.getHeight();
             if (w <= 0 || h <= 0) return;
             if (cachedRadius < 0f) {
                 cachedRadius = FolderHost.readEnforcedFolderRadius(v, 22f * dp);
@@ -590,13 +706,21 @@ final class WidgetPages implements Choreographer.FrameCallback {
             float spread = dragging ? 0.5f : 0f;
 
             // Draw trailing diagonal peek edges (far to near) with cached thumbnails matching system theme.
+            int saved = c.save();
+            // The page overlay draws last. Cut out the live widget's animated bounds.
+            float insetW = w * (1f - scaleSpr[0]) * .5f;
+            float insetH = h * (1f - scaleSpr[0]) * .5f;
+            rc.set(l+insetW, t+insetH+dySpr[0], l+w-insetW, t+h-insetH+dySpr[0]);
+            clip.reset();
+            clip.addRoundRect(rc, r, r, android.graphics.Path.Direction.CW);
+            if (alphaSpr[0] > 0.1f) c.clipOutPath(clip);
             int peek = Math.min(FreeGridMath.DECK_VISIBLE, count() - 1);
             for (int depth = peek; depth >= 1; depth--) {
                 FreeGridMath.deckPose(depth, revealSpr[0], spread, pose);
                 float dx = pose[0] * dp;
                 float dy = pose[1] * dp;
                 float sc = pose[2];
-                float alpha = pose[3] * 0.78f;
+                float alpha = pose[3] * (0.78f + .22f*revealSpr[0]);
                 float pw = w * sc;
                 float ph = h * sc;
                 float left = l + (w - pw) * 0.5f + dx;
@@ -607,14 +731,14 @@ final class WidgetPages implements Choreographer.FrameCallback {
                     : Color.argb(Math.round(alpha * 135f), 245, 248, 255));
                 c.drawRoundRect(rc, r, r, card);
 
-                int nextIdx = Math.floorMod(index + depth, count());
-                Bitmap tb = thumbs.get(nextIdx);
+                int nextIdx = Math.floorMod(index + (lastDragDy > 0 ? -depth : depth), count());
+                Bitmap tb = thumbs.get(visible.get(nextIdx));
                 if (tb != null && !tb.isRecycled()) {
                     int sv = c.save();
                     clip.reset();
                     clip.addRoundRect(rc, r, r, android.graphics.Path.Direction.CW);
                     c.clipPath(clip);
-                    card.setAlpha(Math.round(alpha * 125f));
+                    card.setAlpha(Math.round(alpha * (125f+130f*revealSpr[0])));
                     c.drawBitmap(tb, null, rc, card);
                     card.setAlpha(255);
                     c.restoreToCount(sv);
@@ -627,14 +751,16 @@ final class WidgetPages implements Choreographer.FrameCallback {
                 c.drawRoundRect(rc, r, r, rim);
             }
 
+            c.restoreToCount(saved);
             // Auto-fading minimal pill dots along the right inner edge of the widget.
             long rem = dotsVisibleUntil - android.os.SystemClock.uptimeMillis();
             boolean showDots = dragging || animating || rem > 0 || GridEditor.editing;
             if (showDots) {
+                if (!dragging && !animating && !GridEditor.editing && rem > 0 && rem < 400L) v.postOnAnimation(fade);
                 float fade = (dragging || animating || GridEditor.editing || rem > 400L) ? 1f : rem / 400f;
                 int total = count();
                 float dotR = 2.6f * dp;
-                float gap = 7f * dp;
+                float gap = Math.min(7f * dp, Math.max(dp, (h - total*dotR*2f - 16f*dp) / Math.max(1,total-1)));
                 float totalH = total * dotR * 2f + (total - 1) * gap;
                 float pillX = l + w - 9f * dp;
                 float startY = t + (h - totalH) * 0.5f + dotR;

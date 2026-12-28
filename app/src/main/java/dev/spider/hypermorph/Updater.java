@@ -156,7 +156,7 @@ final class Updater {
         return out;
     }
 
-    private static boolean isPreRelease(String version) {
+    static boolean isPreRelease(String version) {
         if (version == null) return false;
         String lower = version.toLowerCase(Locale.ROOT);
         return lower.contains("-alpha") || lower.contains("-beta") || lower.contains("-rc") || lower.contains("-dev");

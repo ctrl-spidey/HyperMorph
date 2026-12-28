@@ -51,15 +51,14 @@ public class LockTest {
             throw new AssertionError("LockWidgets parsePercent wrong");
         if (!Updater.isNewer("v0.31.3-alpha", "0.31.2-alpha")) throw new AssertionError("isNewer patch failed");
         if (!Updater.isNewer("v0.31.2", "0.31.2-alpha")) throw new AssertionError("isNewer stable>pre failed");
+        if (!Updater.isNewer("v0.37.0", "0.37.0-alpha") || !Updater.isNewer("v0.37.0", "0.33.3-alpha"))
+            throw new AssertionError("Stable update missing for preview builds");
+        if (Updater.isNewer("v0.37.0", "0.37.0") || Updater.isNewer("v0.37.0-alpha", "0.37.0")
+                || Updater.isPreRelease("0.37.0") || !Updater.isPreRelease("0.37.0-alpha"))
+            throw new AssertionError("Incorrect stable release status");
         if (!Updater.isNewer("v1.0.0", "0.31.2-alpha")) throw new AssertionError("isNewer major failed");
         if (Updater.isNewer("v0.31.2-alpha", "0.31.2-alpha")) throw new AssertionError("isNewer eq failed");
         if (Updater.isNewer("v0.31.1-alpha", "0.31.2-alpha")) throw new AssertionError("isNewer older failed");
-        if (ClockLayer.isAodState(false, false, 0f) || !ClockLayer.isAodState(true, false, 0f)
-            || !ClockLayer.isAodState(false, true, 0f) || !ClockLayer.isAodState(false, false, 0.25f))
-            throw new AssertionError("ClockLayer isAodState failed");
-        if (!ClockLayer.isAwake(true, false, false) || ClockLayer.isAwake(false, false, false)
-            || ClockLayer.isAwake(true, true, false) || ClockLayer.isAwake(true, false, true))
-            throw new AssertionError("ClockLayer isAwake failed");
-        System.out.println("LockTest passed: 17 styles, 28 fonts, 18 colours, 7 finishes, 10 photo effects, 9 shortcuts, 17 widgets, 1440 prose times, AOD state, updater OK");
+        System.out.println("LockTest passed: 17 styles, 28 fonts, 18 colours, 7 finishes, 10 photo effects, 9 shortcuts, 17 widgets, 1440 prose times, updater OK");
     }
 }

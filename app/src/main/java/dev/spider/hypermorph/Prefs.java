@@ -111,10 +111,13 @@ public class Prefs extends ContentProvider {
             if(pkgs==null || !java.util.Arrays.asList(pkgs).contains("com.miui.home"))return null;
             SharedPreferences p=data(getContext());
             Bundle out=new Bundle();
-            for(String k:new String[]{"resize","widgets","genie","curtain","stack","folder_glass","icon_glass","dock_glass","folder_morph","menu","drawer","press"}){
+            for(String k:new String[]{"resize","genie","curtain","folder_glass","icon_glass","dock_glass","folder_morph","menu","drawer","press"}){
                 String key="icehome_"+k+"_on";
                 out.putString(key,p.getBoolean(key,false)?"1":"0");
             }
+            // Keep saved groups intact while stacks are unavailable, including on older hooks.
+            out.putString("icehome_widgets_on", "0");
+            out.putString("icehome_stack_on", "0");
             out.putString("recentDeck",p.getBoolean("recentDeck",true)?"1":"0");
             out.putString("deckTop",p.getBoolean("deckTop",false)?"1":"0");
             out.putString("privateTasks",p.getString("privateTasks",""));

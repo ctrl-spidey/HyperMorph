@@ -112,16 +112,14 @@ public class MainHook {
         }
         Log.i("funciones: genio " + onOff(Tune.on(c, "icehome_genie_on"))
                 + ", recientes " + onOff(Tune.on(c, "icehome_curtain_on"))
-                + ", pila " + onOff(Tune.on(c, "icehome_stack_on"))
                 + ", redimensionar carpetas " + onOff(Tune.on(c, "icehome_folder_morph_on"))
                 + ", cristal carpetas " + onOff(Tune.on(c, "icehome_folder_glass_on"))
                 + ", cristal iconos " + onOff(Tune.on(c, "icehome_icon_glass_on"))
                 + ", menú de atajos " + onOff(Tune.on(c, "icehome_menu_on")));
         boolean resize="1".equals(TuneStore.current.get("icehome_resize_on"));
-        boolean widgets="1".equals(TuneStore.current.get("icehome_widgets_on"));
-        if(tablet && (resize||widgets)){
+        if(tablet && resize){
             fxTotal++;
-            try{GridEditor.install(c,cl,resize,widgets);fxOk++;}
+            try{GridEditor.install(c,cl,true,false);fxOk++;}
             catch(Throwable t){fxFailed.append("Grid editor ");Log.e("Grid editor",t);}
         }
         if (Tune.on(c, "icehome_genie_on")) {
@@ -175,17 +173,6 @@ public class MainHook {
             } catch (Throwable t) {
                 fxFailed.append(fxFailed.length() > 0 ? ", " : "").append("icehome_curtain_on");
                 Log.e("no se pudo instalar la cortina de recientes", t);
-            }
-        }
-        if (Launchers.kashiFeatures(launcherPkg) && Tune.on(c, "icehome_stack_on")) {
-            fxTotal++;
-            try {
-                StackSwipe.install(cl);
-                fxOk++;
-            } catch (Throwable t) {
-                fxFailed.append(fxFailed.length() > 0 ? ", " : "").append("icehome_stack_on");
-                XposedBridge.log("IceHome: error instalando StackSwipe");
-                XposedBridge.log(t);
             }
         }
         if (Tune.on(c, "icehome_folder_glass_on")) {
@@ -246,6 +233,7 @@ public class MainHook {
                 Log.e("Dark icons failed", t);
             }
         }
+        if (hasPack || darkIcons) IconMemory.install(c, cl, hasPack, darkIcons);
         if (Tune.on(c, "icehome_dock_glass_on")) {
             fxTotal++;
             try {

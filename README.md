@@ -2,11 +2,11 @@
 
 # HyperMorph
 
-**Native-feel Lock Screen, OriginOS 7 Workbench Recents & Control Centre customization for HyperOS 3 tablets.**
+**Lock screen, Home, Workbench Recents and Control Centre customization for HyperOS 3.**
 
-[![Latest Release](https://img.shields.io/github/v/release/ctrl-spidey/HyperMorph?include_prereleases&style=flat-square&color=5E5CE6&label=Release)](https://github.com/ctrl-spidey/HyperMorph/releases/latest)
+[![Latest Release](https://img.shields.io/github/v/release/ctrl-spidey/HyperMorph?style=flat-square&color=5E5CE6&label=Stable)](https://github.com/ctrl-spidey/HyperMorph/releases/latest)
 [![Platform](https://img.shields.io/badge/Android-13%2B%20(API%2033–36)-34C759?style=flat-square&logo=android&logoColor=white)](https://github.com/ctrl-spidey/HyperMorph)
-[![HyperOS](https://img.shields.io/badge/HyperOS-3%20Tablets-3482FF?style=flat-square)](https://github.com/ctrl-spidey/HyperMorph)
+[![HyperOS](https://img.shields.io/badge/HyperOS-3-3482FF?style=flat-square)](https://github.com/ctrl-spidey/HyperMorph)
 [![Framework](https://img.shields.io/badge/LSPosed-API%2082%2B-FF9F0A?style=flat-square)](https://github.com/LSPosed/LSPosed)
 [![Telegram](https://img.shields.io/badge/Telegram-@spideyHyperOS-26A5E4?style=flat-square&logo=telegram&logoColor=white)](https://t.me/spideyHyperOS)
 
@@ -18,15 +18,17 @@
 
 ## Overview
 
-**HyperMorph** (`dev.spider.hypermorph`) is an LSPosed module crafted specifically for **Xiaomi, Redmi, and POCO tablets** running **HyperOS 3**. It brings a redesigned Miuix master-detail settings app with global search, a rich native-feel Lock Screen & Clock Studio, **OriginOS 7 Workbench** style Recents, and refined Control Centre / Notification Shade effects.
+**HyperMorph** (`dev.spider.hypermorph`) is an LSPosed module for Xiaomi, Redmi and POCO devices running **HyperOS 3**. It includes Clock Studio, Workbench Recents and controls for Home, Control Centre and notifications.
 
-Built-in **GitHub Releases auto-updater** automatically checks for newer versions and shows a Miuix changelog dialog right inside the app whenever a new release is pushed.
+The [stable release](https://github.com/ctrl-spidey/HyperMorph/releases/latest) supports tablets and includes early phone support. See [compatibility](#compatibility) for device-specific limits.
 
 ---
 
 ## Features
 
 ### Lock Screen & Clock Studio
+- **Lock screen media** follows upward and downward drags, responds to quick flicks and supports seeking on compatible System UI players. Phone layouts use the available width and reserve space for visible fingerprint targets.
+- **Always-on display** stays under Xiaomi control. HyperMorph suspends its clock, wallpaper effects, media and stack during sleep and doze.
 - **17 Clock Styles** — `Immersive`, `Spire`, `Margin`, `Flip`, `Roman`, `Duo`, `Ribbon`, `Prose`, `Chrono`, `Arc`, and more
 - **28 Verified Fonts** — including tuned variable font weights (`MiType`, `TypeMono`, `MiRound`, `MiSerif`, `MiCond`, `Script`) plus custom TTF/OTF font import
 - **7 Clock Finishes** — `Solid`, `Blend`, `Glass`, `Overlap`, `Gradient`, `Frosted`, and specular `Chrome`
@@ -37,6 +39,7 @@ Built-in **GitHub Releases auto-updater** automatically checks for newer version
 - **Interactive 5-Tab Customizer Sheet** (`Clock`, `Font`, `Wallpaper`, `Widgets`, `More`) right inside the HyperOS lock screen editor with undo/redo, live sliders, draggable widgets, signature text, and 8 quick-action shortcuts
 
 ### Home & Icons
+- **Resizable folders** support multiple sizes and preview densities on compatible Xiaomi Home builds.
 - **3rd-Party Icon Pack Picker** — runtime loader with `appfilter.xml`, dynamic calendar icons, adaptive `DST_OUT`/`DST_IN` unthemed masking, and cached `ConstantState` drawables
 - **Dark App Icons Engine** — automatic adaptive & legacy icon darkening with live Clock/Calendar toggle
 
@@ -45,17 +48,17 @@ Built-in **GitHub Releases auto-updater** automatically checks for newer version
 
 ### Control Centre & Notifications
 - Refined Control Centre layouts, glass styling, native Original fallback with fast-exits, opening wave motion, and **Restart System UI** shortcut
-- Grouped notification stacks, shade motion, smooth spring floating banners, and refined volume bar styling
+- Lock screen notifications follow your drag between the list, stack and count. Expand the music player to temporarily hide the stack.
+- Shade motion, spring animations for floating banners and volume bar styling
 
-### Miuix Tablet App & Diagnostics
+### Miuix App & Diagnostics
 - Adaptive **master-detail split-pane** layout with automatic light/dark theming and Miuix DayNight dialogs
 - Instant global search across all settings
 - **Compatibility screen** with live scope status (`System UI`, `System Launcher`, `Lock Screen Editor`), OS notes, and one-tap **Copy report** for bug reports
 - **In-app Update Checker** — checks `ctrl-spidey/HyperMorph` GitHub Releases and shows changelogs + direct APK download
 
-### Planned / WIP
-- Widget stacking *(currently greyed out as pending)*
-- Large folders *(currently greyed out as pending)*
+### Currently unavailable
+- Home screen widget stacks are disabled. Saved group settings are retained.
 
 ---
 
@@ -87,6 +90,7 @@ Built-in **GitHub Releases auto-updater** automatically checks for newer version
 
 | OS Version | Status | Notes |
 | :--- | :---: | :--- |
+| **HyperOS 3 phones** | Beta | Phone layouts were tested off screen on Android. Always-on display and fingerprint unlocking still need verification on physical phones. Media controls require a compatible System UI header. |
 | **HyperOS 3 tablets** | **Tested** | Fully tested on **`ruan` (Redmi Pad Pro / POCO Pad 5G, `OS3.0.306.0`, Android 16)**. Other OS3 tablets with Java `com.miui.home` are expected to work. |
 | **HyperOS 2 tablets** | Partial | Untested. Core shade, banners, and basic spring effects may work; Workbench Recents, Control Centre Studio, and AOD editor hooks may differ. |
 | **HyperOS 4 (8.x Flutter launcher)** | Limited | Flutter launcher (`hasCode=false`) blocks launcher hooks (Workbench Recents, dock/folders, Genie, stacks). System UI & AOD hooks vary by build. |
@@ -98,7 +102,7 @@ Built-in **GitHub Releases auto-updater** automatically checks for newer version
 ## Installation
 
 1. Download the latest release-signed APK from [Releases](https://github.com/ctrl-spidey/HyperMorph/releases/latest).
-2. Install the APK. *(If upgrading from an older debug-signed alpha, uninstall it first.)*
+2. Install the APK over an existing release-signed build to keep settings. Older debug builds use a different signing key.
 3. Open **LSPosed / Vector**, enable **HyperMorph**, and select scopes:
    - **System UI** (`com.android.systemui`)
    - **System Launcher** (`com.miui.home`)
@@ -112,7 +116,7 @@ Built-in **GitHub Releases auto-updater** automatically checks for newer version
 
 HyperMorph checks [`ctrl-spidey/HyperMorph`](https://github.com/ctrl-spidey/HyperMorph/releases/latest) automatically on launch/resume (throttled to every 30 minutes) and manually via **Diagnostics & Tools → Check for updates**.
 
-Every release published on GitHub with a newer version tag (e.g. `v0.31.3-alpha` or `v0.32.0`) and release notes triggers the in-app update dialog with the changelog and APK download link.
+When GitHub's latest release is newer than the installed build, the update dialog shows the release notes and an APK download link. A stable release also upgrades a preview of the same version.
 
 ### Building & Releasing Locally
 

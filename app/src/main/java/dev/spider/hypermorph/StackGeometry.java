@@ -2,7 +2,31 @@ package dev.spider.hypermorph;
 
 final class StackGeometry {
     static float tail(float peek,int index){
-        return index<=0?0:index==1?peek:peek*1.48f;
+        return index<=0?0:index==1?peek:peek*1.68f;
+    }
+    static float peek(float height,float gap,float dp){
+        return Math.min(height*.17f,(6f+gap)*dp);
+    }
+    static float travel(float span,float dp){
+        return Math.max(88*dp,Math.min(208*dp,span*.68f+48*dp));
+    }
+    static float smooth(float v){
+        v=Math.max(0,Math.min(1,v));
+        return v*v*(3-2*v);
+    }
+    static float unfold(int index,float open){
+        // The front moves first. Adjacent cards stay ordered and catch up by the end.
+        float lead=.24f-.11f*Math.min(3,index);
+        return open+lead*open*(1-open);
+    }
+    static float cardBottom(float anchor,float tail,float peek,int index,float listEnd,float open){
+        float folded=anchor-Math.max(0,tail-tail(peek,index));
+        if(open>=1)return listEnd;
+        return folded+(listEnd-folded)*unfold(index,open);
+    }
+    static float opacity(int index,float open,float hide){
+        float depth=1-.19f*Math.min(index,2)*(1-smooth(open));
+        return depth*(1-smooth(hide/.85f));
     }
     // Damped step response, normalized to finish exactly at the final position.
     static float spring(float t){

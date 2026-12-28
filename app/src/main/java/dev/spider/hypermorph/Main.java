@@ -55,7 +55,7 @@ public class Main extends Activity {
         "Shade, banners & volume bar",
         "Clocks, fonts, wallpapers & media",
         "OriginOS 7 Workbench layout",
-        "Folders, stacks, Genie & dock",
+        "Folders, icons, Genie & dock",
         "Gaming pause, PIN & transitions",
         "Test alerts, info & reset"
     };
@@ -151,6 +151,8 @@ public class Main extends Activity {
             compat.sysuiBlocked = i.getBooleanExtra("blocked", text != null && text.toLowerCase(Locale.ROOT).contains("paused"));
             compat.sysuiFailed = i.getBooleanExtra("failed", false);
             compat.stackReady = i.getBooleanExtra("stackReady", text != null && text.contains("Lock screen ready"));
+            compat.ambientStatus = i.getStringExtra("ambientStatus");
+            compat.playerStatus = i.getStringExtra("playerStatus");
             compat.motionReady = i.getBooleanExtra("motionReady", text != null && text.contains("Shade ready"));
             updateStatusChrome();
             if (selectedCat == CAT_COMPAT) renderCategory(CAT_COMPAT, false);
@@ -992,7 +994,7 @@ public class Main extends Activity {
 
         root.addView(Miuix.sectionHeader(this, pal, "Bottom media player"));
         Miuix.Card media = new Miuix.Card(this, pal);
-        media.addRow(anchor("player", toggleRow("Bottom player", "Tap cover to expand, swipe down to minimize", "player", false)));
+        media.addRow(anchor("player", toggleRow("Bottom player", "Tap or swipe up to expand, swipe down to minimize", "player", false)));
         media.addRow(anchor("playerLarge", toggleRow("Start expanded", null, "playerLarge", false)));
         media.addRow(anchor("playerArt", toggleRow("Use artwork colours", null, "playerArt", false)));
         media.addRow(anchor("playerWidth", sliderRow("Player width", "playerWidth", 320, 560, 400, " dp")));
@@ -1368,17 +1370,21 @@ public class Main extends Activity {
     }
 
     private void buildLauncher(LinearLayout root) {
-        root.addView(Miuix.sectionHeader(this, pal, "Freestyle folders & widget stacks"));
+        root.addView(Miuix.sectionHeader(this, pal, "Home screen"));
         Miuix.Card editor = new Miuix.Card(this, pal);
         editor.addRow(anchor("icehome_resize_on", toggleRow(
-            "Resizable folders", "Drag corner handle for Compact, 1×1, 2×1, 1×2, 2×2, 3×2, 4×2 or 3×3", "icehome_resize_on", false)));
-        editor.addRow(anchor("icehome_widgets_on", toggleRow(
-            "Widget stacks", "Drag same-size widgets together or tap + to stack; swipe vertically to flip", "icehome_widgets_on", false)));
+            "Resizable folders", null, "icehome_resize_on", false)));
+        View stacks = Miuix.switchRow(this, pal, "Widget stacks", null, false, on -> {});
+        stacks.setOnClickListener(null);
+        stacks.setClickable(false);
+        stacks.setEnabled(false);
+        stacks.setAlpha(0.38f);
+        editor.addRow(stacks);
         editor.addRow(Miuix.actionRow(this, pal,
-            "Edit folders and stacks", "Shows corner resize handles & stack buttons on the Home screen",
+            "Edit folders", null,
             "Edit", pal.accent, false, v -> {
-                if (!enabled("icehome_resize_on") && !enabled("icehome_widgets_on")) {
-                    android.widget.Toast.makeText(this, "Enable Resizable folders or Widget stacks first", android.widget.Toast.LENGTH_SHORT).show();
+                if (!enabled("icehome_resize_on")) {
+                    android.widget.Toast.makeText(this, "Enable Resizable folders first", android.widget.Toast.LENGTH_SHORT).show();
                     return;
                 }
                 sendBroadcast(new Intent("dev.spider.hypermorph.EDIT_GRID").setPackage("com.miui.home"));
@@ -1386,7 +1392,7 @@ public class Main extends Activity {
             }));
         root.addView(editor);
         root.addView(Miuix.footnote(this, pal,
-            "Handles also appear automatically in Xiaomi Home edit mode. Restart launcher after toggling."));
+            "Restart the launcher to apply changes."));
 
         root.addView(Miuix.sectionHeader(this, pal, "Transitions & refresh rate"));
         Miuix.Card motion = new Miuix.Card(this, pal);
@@ -1411,7 +1417,7 @@ public class Main extends Activity {
         icons.addRow(anchor("iconPackMask", toggleRow("Mask unthemed apps",
             "Use the pack's plate and mask for missing icons (when Dark app icons is off)", "iconPackMask", false)));
         icons.addRow(anchor("darkIcons", toggleRow("Dark app icons",
-            "Dark obsidian plates that keep brand logo colours intact (also styles missing pack icons)", "darkIcons", false)));
+            null, "darkIcons", false)));
         icons.addRow(anchor("darkIconsLive", toggleRow("Theme live icons",
             "Also apply dark styling to live Clock, Calendar and Weather icons", "darkIconsLive", false)));
         root.addView(icons);
@@ -1484,7 +1490,8 @@ public class Main extends Activity {
 
         root.addView(Miuix.sectionHeader(this, pal, "Module"));
         Miuix.Card about = new Miuix.Card(this, pal);
-        about.addRow(Miuix.infoRow(this, pal, "Version", CompatPanel.selfVersion(this), "Alpha", pal.accent));
+        about.addRow(Miuix.infoRow(this, pal, "Version", CompatPanel.selfVersion(this),
+            Updater.isPreRelease(Updater.currentVersion(this)) ? "Preview" : "Stable", pal.accent));
         about.addRow(Miuix.actionRow(this, pal, "Check for updates",
             Updater.hasUpdate(this) ? "New release " + Updater.cachedUpdateTag(this) + " available" : "Checks GitHub Releases for newer builds and changelogs",
             Updater.hasUpdate(this) ? "Update" : "GitHub", pal.accent, false,
@@ -1691,7 +1698,6 @@ public class Main extends Activity {
         addIdx(CAT_RECENTS, "Bending recents", "curtain curve horizontal", "icehome_curtain_on", true, false, 0, "");
         // Home & Launcher
         addIdx(CAT_LAUNCHER, "Resizable folders", "2x2 3x3 compact grid editor", "icehome_resize_on", true, false, 0, "");
-        addIdx(CAT_LAUNCHER, "Widget stacks", "carousel vertical stack", "icehome_widgets_on", true, false, 0, "");
         addIdx(CAT_LAUNCHER, "Genie app transitions", "launch close animation", "icehome_genie_on", true, false, 0, "");
         addIdx(CAT_LAUNCHER, "High refresh rate", "120 hz fps smooth", "highRefresh", true, false, 0, "");
         addIdx(CAT_LAUNCHER, "Prioritize smooth motion", "frame budget 1.25mp", "frameBudget", true, false, 0, "");
